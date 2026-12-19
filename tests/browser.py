@@ -14,7 +14,7 @@ def add_demo(manager, origin, name, sample):
     manager.bring_to_front()
     manager.goto("chrome://password-manager/passwords")
     manager.wait_for_timeout(500)
-    manager.locator('#addPasswordButton, #addButton').filter(visible=True).first.click(timeout=4000)
+    manager.get_by_role('button', name='Add', exact=True).first.click(timeout=4500)
     manager.wait_for_timeout(350)
     dialog = manager.locator('add-password-dialog')
     fields = dialog.locator('input:visible')
@@ -56,27 +56,46 @@ def main(ctx):
     record('browser',ctx.browser.version)
     dom=ctx.pages[0]
     dom.goto((root/'out/dom/dom.html').as_uri())
-    dom.locator('#run').click()
-    dom.wait_for_function("document.querySelector('#summary').textContent.startsWith('完成')",timeout=30000)
+    dom.bring_to_front()
+    dom.evaluate("document.querySelector('#run').click()")
+    dom.wait_for_function("document.querySelector('#summary').textContent.startsWith('完成')",timeout=30000,polling=100)
     record('matrix',dom.locator('#summary').inner_text())
     record('failures',dom.locator('#results li.bad').all_text_contents())
     results['cases']=dom.locator('#results li').all_text_contents()
     # Keep one tab open.
     popup = ctx.new_page()
     popup.goto(worker.url.replace('worker.js','popup.html'))
+    popup.bring_to_front()
     record('no-grants',popup.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"))
-    origin = 'https://session.example.test'
-    record('grant',grant(popup,origin))
+    from sites import test_site, SITES
+    from session_e2e import run
+    def enable(page, origin, login=True, renew=True):
+        if not popup.evaluate("o=>chrome.permissions.contains({origins:[o+'/*']})",origin):
+            if not grant(popup,origin):
+                return False
+        page.bring_to_front()
+        return popup.evaluate("""async ([origin,login,renew])=>{
+           const [t]=await chrome.tabs.query({currentWindow:true,active:true});
+           const reply=await chrome.runtime.sendMessage({op:'set',origin,tabId:t.id,login,renew});
+           return reply?.ok===true;
+        }""",[origin,login,renew])
     manager = ctx.new_page()
-    try:
-        add_demo(manager, origin, 'sample', 'SyntheticOnly_4QA!')
-        record('saved',True)
-    except Exception as e:
-        print('Manager controls',manager.locator('cr-button:visible, button:visible, input:visible').evaluate_all('(els)=>els.map(e=>[e.id,e.type])').__str__()[:700])
-        print('Manager error',type(e).__name__,e.__traceback__.tb_next.tb_lineno)
-        record('saved',False)
+    ready=[]
+    for demo in SITES:
+        try:
+            add_demo(manager, *demo[1:2], *demo[3:5])
+            ready.append(demo)
+        except Exception as e:
+            print('Manager controls',manager.locator('cr-button:visible, button:visible, input:visible').evaluate_all('(els)=>els.map(e=>[e.id,e.type])').__str__()[:700])
+            print('Manager error',type(e).__name__,e.__traceback__.tb_next.tb_lineno)
+            break
+    record('saved',len(ready))
     manager.close()
-    assert not results['failures'] and results['saved'] and results['grant'] and results['no-grants']
+    record('session',run(ctx,popup,enable))
+    for demo in ready:
+        record(demo[0],test_site(ctx,demo,enable))
+    assert not results['failures'] and results['no-grants'] and all(results['session'].values())
+    assert len(ready)==len(SITES) and all(results[d[0]]['success'] for d in ready)
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:

@@ -13,7 +13,11 @@
   const loginText = /^(?:登录|登入|登陆|立即登录|安全登录|登錄|login|signin|logon)$/;
   const outText = /^(?:退出|退出登录|安全退出|登出|注销|登出账号|注销登录|登出帳號|登出系統|logout|signout|logoff)$/;
   const outURL = /(?:^|[/?#&=._-])(?:log[-_]?out|sign[-_]?out|log[-_]?off|logged[-_]?out)(?:$|[/?#&=._-])/i;
-  const unsafeFlow = /(?:^|[/?#&=._-])(?:signup|sign-up|register|enroll|forgot|reset|recover|(?:change|reset|new|forgot|update|set|recover)[-_]?(?:password|passwd|pwd)|(?:password|passwd|pwd)[-_]?(?:change|reset|recovery|update)|verify|verification|challenge|otp|mfa|2fa|error|failed|denied)(?:$|[/?#&=._-])/i;
+  const unsafeFlow = /(?:^|[/?#&=._-])(?:signup|sign-up|register|enroll|forgot|reset|recover|(?:change|reset|new|forgot|update|set|recover)[-_]?(?:password|passwd|pwd)|(?:password|passwd|pwd)[-_/]?(?:edit|change|reset|recovery|update)|(?:修改|更改|变更|變更|重置|重设|重設|找回|更新|設定|设置)(?:密码|密碼)|verify|verification|challenge|otp|mfa|2fa|error|failed|denied)(?:$|[/?#&=._-])/i;
+  function unsafe(href) {
+    try { return unsafeFlow.test(href) || unsafeFlow.test(decodeURIComponent(href)); }
+    catch { return true; }
+  }
   const renewText = /^(?:延长会话|延长登录时间|延续会话|继续会话|会话续期|保持登录|保持登入|延長工作階段|繼續登入|extendsession|renewsession|stayloggedin|staysignedin|continuesession|keepmesignedin)$/;
   const warningText = /(?:会话|登录|登入|工作階段|session|signed?in).{0,38}(?:失效|到期|过期|超时|结束|終止|即將|逾時|expir(?:e|ing)|timeout|endsoon)|(?:即将|即將).{0,10}(?:退出登录|登出)|(?:signedout|loggedout)(?:in|soon)/i;
   const dialogSelector = 'dialog[open],[role="alertdialog"],[role="dialog"],[aria-modal="true"]';
@@ -50,7 +54,7 @@
   }
   function loginCandidate() {
     if (!policy?.login || attempted || manual || document.readyState === 'loading' ||
-        unsafeFlow.test(location.href)) return;
+        unsafe(location.href)) return;
     const passwords = many('input[type="password" i]');
     if (passwords.length !== 1 || !auto(passwords[0]) || document.querySelector(challenge)
       || document.querySelector('base[target],[role="alert"]:not(:empty)')) return;
@@ -62,7 +66,7 @@
     let url;
     try { url = new URL(attr(form,'action') || location.href, document.baseURI); } catch { return; }
     if (url.origin !== location.origin || url.protocol !== 'https:' || url.username || url.password
-        || unsafeFlow.test(url.href) || outURL.test(url.href)) return;
+        || unsafe(url.href) || outURL.test(url.href)) return;
     const controls = many('input,button,textarea,select').filter(el => el.form === form);
     const users = controls.filter(el => el.localName === 'input' && ['text','email','tel'].includes(el.type));
     const submitters = controls.filter(el => el.type === 'submit');
@@ -88,7 +92,8 @@
         d.querySelector('input,textarea,select,iframe,form,[contenteditable],a[href],object,embed')) return;
     // Inspect only the text of a visible, input-free timeout prompt.
     const notice = normal(d.innerText.slice(0, 500));
-    if (!warningText.test(notice) || /已(?:经|經)?(?:失效|到期|过期|過期|超时|逾時|结束|終止)|重新(?:登录|登入|登錄)|expired|timedout|sign(?:back)?inagain|loginagain|session(?:has)?ended/.test(notice)) return;
+    const pendingExpiry = /即将|即將|将于|將於|将在|將在|快要|[0-9]+(?:秒|分|:)|will|aboutto|soon|expiring|in[0-9]+|[0-9]+(?:seconds?|minutes?|s|m)/;
+    if (!pendingExpiry.test(notice) || !warningText.test(notice) || /已(?:经|經)?(?:失效|到期|过期|過期|超时|逾時|结束|終止)|重新(?:登录|登入|登錄)|expired|timedout|sign(?:back)?inagain|loginagain|session(?:has)?ended/.test(notice)) return;
     const choices = Array.from(d.querySelectorAll('button')).filter(b => !b.form &&
       !b.matches('[form],[formaction],[popovertarget],[commandfor]') &&
       visible(b) && renewText.test(normal(b.innerText)));

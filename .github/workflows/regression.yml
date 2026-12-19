@@ -31,7 +31,7 @@ jobs:
           curl -fsSL --retry 2 "$url" -o "$RUNNER_TEMP/chrome.zip"
           unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"
           echo "CFT=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
-          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq xdotool tesseract-ocr fonts-noto-cjk >/dev/null || sudo apt-get update -qq >/dev/null
           sudo apt-get install -y -qq xdotool tesseract-ocr fonts-noto-cjk >/dev/null
       - name: Chrome with disposable profile
         run: xvfb-run -a -s "-screen 0 1440x1050x24" python3 -u tests/browser.py

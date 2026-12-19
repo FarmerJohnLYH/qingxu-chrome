@@ -1,0 +1,108 @@
+"""Only intentionally public training logins and local synthetic pages.
+
+No direct requests to login endpoints, clicks on Login or reading input values.
+"""
+from urllib.parse import urlsplit
+import time
+from session_e2e import LOGIN, BODY
+
+# Each public practice site documents its demonstration identity on the page.
+SITES = [
+    ('local-required', 'https://required.example.test', '/login', 'qa-local', 'FakeTestOnly#01', '/auth'),
+    ('local-optional', 'https://optional.example.test', '/login', 'qa-local', 'FakeTestOnly#02', '/auth'),
+    ('internet', 'https://the-internet.herokuapp.com', '/login', 'tomsmith', 'SuperSecretPassword!', '/secure'),
+    ('quotes', 'https://quotes.toscrape.com', '/login', 'qa_sample_001', 'SyntheticOnly_4QA!', '/'),
+    ('cura', 'https://katalon-demo-cura.herokuapp.com', '/profile.php#login', 'John Doe', 'ThisIsNotAPassword', '/'),
+    ('expand', 'https://practice.expandtesting.com', '/login', 'practice', 'SuperSecretPassword!', '/secure'),
+]
+
+def test_site(ctx, demo, enable):
+    label, origin, path, _, _, goal = demo
+    local=label.startswith('local-')
+    result={'status':'setup', 'posts':0, 'success':False}
+    page=ctx.new_page()
+    start=time.monotonic()
+    def record(request):
+        if request.method=='POST' and request.is_navigation_request() and request.frame==page.main_frame:
+            result['posts']+=1
+            result.setdefault('first_post_ms',int(1000*(time.monotonic()-start)))
+            result['same_origin']=request.url.startswith(origin+'/')
+    page.on('request',record)
+    if local:
+        def fixture(route):
+            request=route.request
+            if request.method=='POST' and request.url==origin+'/auth':
+                route.fulfill(content_type='text/html',body='<h1>Success</h1><a href="/logout">Logout</a>')
+            elif request.url==origin+path and request.method=='GET':
+                form=LOGIN.split('<script>')[0]
+                if label=='local-optional':
+                    form=form.replace(' required','')
+                route.fulfill(content_type='text/html; charset=utf-8',body=BODY+form+'</body>')
+            else:
+                route.abort()
+        page.route("**/*",fixture)
+    try:
+        result['status']='navigation'
+        response=page.goto(origin+path,wait_until='domcontentloaded',timeout=20000)
+        result['http']=response.status
+        if response.status>=400 or not page.url.startswith(origin+'/'):
+            return result
+        result['status']='form'
+        page.locator('input[type=password]').first.wait_for(timeout=6000)
+        result['status']='permission'
+        if not enable(page,origin,login=False,renew=True):
+            return result
+        # Configure login from a clean, credential-free tab state before the trial.
+        result['status']='activation'
+        page.bring_to_front()
+        if not enable(page,origin,login=True,renew=False):
+            return result
+        if not result['posts']:
+            start=time.monotonic()
+            page.reload(wait_until='domcontentloaded',timeout=20000)
+        result['status']='observation'
+        page.wait_for_timeout(3300)
+        if not result['posts']:
+            result['before']=probe(page)
+            # One keyboard focus move, without clicking login or selecting a password.
+            page.keyboard.press("Tab")
+            result['interaction']='Tab'
+            page.wait_for_timeout(3400)
+        if not result['posts']:
+            result['after']=probe(page)
+            result['status']='no-submit'
+            return result
+        for _ in range(18):
+            page.wait_for_timeout(400)
+            here=urlsplit(page.url)
+            if page.url.startswith(origin+'/') and here.path.rstrip('/')==goal.rstrip('/'):
+                if label=='cura':
+                    success=here.fragment=='appointment' and page.locator('#appointment').first.is_visible()
+                else:
+                    success=page.locator('a[href*="logout" i],button:has-text("Logout")').first.is_visible()
+                if success:
+                    result['success']=result['posts']==1 and result['same_origin']
+                    result['status']='verified' if result['success'] else 'unexpected-post'
+                    break
+        if not result['success']:
+            result['status']='post-unverified'
+        if local and result['success']:
+            page.goto(origin+path,wait_until='load')
+            page.keyboard.press("Tab")
+            page.wait_for_timeout(2100)
+            result['no_repeat']=result['posts']==1
+        return result
+    except Exception as exc:
+        result['error']=type(exc).__name__
+        return result
+    finally:
+        page.close()
+
+def probe(page):
+    return page.evaluate("""() => ({
+      focused: document.hasFocus(),
+      fields:[...document.querySelectorAll('input')].filter(e=>['email','text','password','tel'].includes(e.type))
+      .slice(0,6).map(e=>[e.type,e.matches(':autofill'),e.matches(':valid'),e.required]),
+      submit:document.querySelectorAll('button[type=submit],input[type=submit]').length,
+      post:document.querySelectorAll('form[method=post i]').length
+    })""")

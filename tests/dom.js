@@ -206,6 +206,41 @@ reminder('本次确认后新弹窗仍需新的活动', {before:c=>c.later(()=>{s
 reminder('等待时移除站点授权', {before:c=>c.later(c.stop,350)});
 reminder('续期后台失联不触碰按钮', {claim:'renew',unavailable:'claim'});
 
+// A stale dialog may keep its renewal button after the session has ended.
+// Only the text changes between each warning and its expired counterpart.
+function notice(name, text, label, expected='') {
+  reminder(name, {html:renew.replace('会话即将过期',text).replace('延长会话',label),expected});
+}
+notice('会话已过期，无重新登录字样','会话已过期','延长会话');
+notice('登录状态已经失效','登录状态已经失效','保持登录');
+notice('会话超时，无倒计时','会话超时','继续会话');
+notice('会话即将超时','会话即将超时','继续会话','renew');
+notice('登录状态倒计时到期','登录状态将在 30 秒后到期','保持登录','renew');
+notice('繁体工作階段已經逾時','工作階段已經逾時','延長工作階段');
+notice('繁体工作階段即將逾時','工作階段即將逾時','延長工作階段','renew');
+notice('英文 has expired','Your session has expired.','Renew session');
+notice('英文 expired 大写标题','SESSION EXPIRED','Stay logged in');
+notice('英文 expiring 倒计时','Your session is expiring in 30 seconds.','Renew session','renew');
+notice('英文 about to expire','Your session is about to expire.','Stay logged in','renew');
+notice('英文 timeout 无倒计时','Session timeout','Extend session');
+notice('英文 timeout 有明确倒计时','Session timeout in 30 seconds','Extend session','renew');
+notice('英文过去式 timed out','Your session has timed out.','Extend session');
+reminder('确认前同一弹窗由即将过期变为已过期', {
+  before:c=>c.later(()=>{stage.querySelector('section').firstChild.data='会话已过期';},450)
+});
+
+// A password-management route may reuse an otherwise valid sign-in form.
+scenario('改密页面下划线及文件扩展名', {path:'/account/CHANGE_PASSWORD.aspx'});
+scenario('单页应用改密片段', {path:'/portal#/password-change'});
+scenario('重置流程由查询参数决定', {path:'/account?mode=reset_pwd'});
+scenario('密码找回页面反向命名', {path:'/auth/passwordRecovery'});
+scenario('分段改密路径', {path:'/users/password/edit'});
+scenario('简体中文修改密码页面', {path:'/账户/修改密码'});
+scenario('繁体中文重設密碼页面', {path:'/帳號/重設密碼'});
+change('登录页提交目标是缩写改密接口','/login','/account/updatePasswd');
+change('登录页提交目标是重置接口','/login','/password/reset');
+scenario('正常登录参数含相似词不误拦截', {path:'/login?theme=preset',expected:'login'});
+
 function clock() {
   let now = 0, seq = 0;
   const pending = new Map();
