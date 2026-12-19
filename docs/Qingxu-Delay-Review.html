@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>轻续 · 自动登录延时设计评审</title>
+<style>
+:root{--paper:#f9fafc;--ink:#161e2c;--sub:#5a6576;--line:#17294017;--tint:#0666d3;--on:#22b963;--off:#d5dbe4;--green:#158151;--warn:#a45b04;--card:white;--bar:#e9edf3;--panel:#f4f6fa;--blue:#e8f2ff;--aqua:#daf7f3;--teal:#008579;--top:#dfedff;--board:#e8eff8;--shade:0 18px 36px -16px #16385934,0 3px 8px #1e385516,0 0 0 1px #17385a0c;--track:#dfe6ef;--button:#0868da;color-scheme:light}
+:root.dark{--paper:#101318;--ink:#f5f6fb;--sub:#b2bdcd;--line:#f2f6ff20;--tint:#7abbff;--on:#31be6c;--off:#4b535f;--green:#5cdb95;--warn:#f7be65;--card:#252932;--bar:#222a37;--panel:#161b22;--blue:#203b5c;--aqua:#15393c;--teal:#67d9d0;--top:#202e4a;--board:#1b2635;--shade:0 18px 36px -14px #0008,0 2px 8px #0003,0 0 0 1px #ffffff16;--track:#414a58;--button:#106edf;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden],.defs{display:none!important}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4,p{margin:0}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer;background:none;border:0;padding:0}button:disabled{opacity:.45;cursor:default}
+button:hover:enabled{filter:brightness(.94)}button:active:enabled{transform:scale(.987)}:focus-visible{outline:3px solid var(--tint);outline-offset:3px}
+svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+main{max-width:1056px;margin:auto;padding:26px 32px 24px}
+.top,.brand,.tools,.head,.toolbar,.row,.control,.foot,.sim-head,.switcher,.presets,.step,.actions,.descriptor,.digits,.app,.label,.line,.brow,.details,.choice,.summary,.middle{display:flex;align-items:center}
+.top,.head,.toolbar,.row,.control,.foot,.sim-head,.actions,.digits,.brow,.line,.middle{justify-content:space-between}
+.brand,.tools,.app,.row,.label,.choice,.descriptor,.middle{gap:11px}
+.top{padding-bottom:19px;border-bottom:1px solid var(--line)}
+.brand img{width:42px;height:42px;border-radius:10px}.brand h1{font-size:23px;line-height:1.32;letter-spacing:-.035em}.brand p{font-size:12px;margin-top:3px;color:var(--sub)}
+.tool{display:flex;align-items:center;justify-content:center;gap:5px;min-height:34px;color:var(--sub);font-size:13px;padding:5px 8px;border-radius:9px}.tool:hover,.summary:hover{background:var(--bar)}.tool svg{width:17px;height:17px}
+.toolbar{gap:12px;margin:17px 0 20px}
+.switcher,.presets{background:var(--bar);border-radius:13px;gap:2px;padding:4px}
+.switcher a,.presets button{display:flex;justify-content:center;align-items:center;gap:8px;border-radius:10px;color:var(--sub);font-size:14px;line-height:1.4;padding:9px 17px;text-decoration:none;white-space:nowrap}
+.switcher a b{font-size:14px;font-weight:650}
+.switcher a[aria-current="page"],.presets button[aria-pressed="true"]{background:var(--card);color:var(--ink);box-shadow:0 1px 4px #1722331d;font-weight:600}
+.switcher a[aria-current="page"] b{color:var(--tint)}
+.choice{gap:6px;font-size:13px;color:var(--sub);position:relative}.choice select{appearance:none;padding:8px 24px 8px 7px;font-weight:550;min-height:36px;border-radius:8px;color:var(--ink);font-size:14px;background:var(--paper)}
+.choice svg{width:15px;height:15px;color:var(--sub);position:absolute;right:4px;pointer-events:none}
+.layout{display:grid;grid-template-columns:1.04fr 1fr;gap:clamp(24px,4vw,54px);align-items:center}
+.stage{display:flex;justify-content:center;align-items:center;background:radial-gradient(ellipse 80% 86% at 12% 0%,#ffffff40,transparent),var(--board);border-radius:26px;padding:24px;min-height:532px;box-shadow:inset 0 0 0 1px var(--line)}
+.dark .stage{background:radial-gradient(ellipse 82% 79% at 14% 15%,#304258,transparent),var(--board)}
+.popup{width:364px;max-width:100%;font-size:14px;line-height:1.45;background:radial-gradient(ellipse at 86% -8%,var(--aqua),transparent 41%),radial-gradient(ellipse at 8% 0,var(--top),transparent 48%),var(--panel);box-shadow:var(--shade);border-radius:20px;padding:16px 16px 13px}
+.app{gap:8px;font-size:17px}.app img{width:25px;height:25px}.head{padding:0 3px;min-height:28px}
+.link{display:inline-flex;align-items:center;font-size:13px;color:var(--tint);min-height:28px;gap:4px;border-radius:7px}
+.link svg{width:16px;height:16px}
+.hero{padding:18px 0;text-align:center}
+.hero h3{font-size:23px;letter-spacing:-.035em;font-weight:650;overflow-wrap:anywhere;line-height:1.28;margin:5px 0}
+.sub,small,.note,.foot{font-size:12px;color:var(--sub);line-height:1.55}
+.status{font-size:12px;color:var(--green);display:inline-flex;align-items:center;gap:6px;font-weight:550}.status:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}.status.off{color:var(--sub)}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 6px #18284306,0 .5px 1.5px #132c4912,inset 0 0 0 1px var(--line)}
+.row{padding:14px;width:100%;text-align:left;border-radius:15px;position:relative;gap:11px}
+.icon{width:33px;height:33px;border-radius:10px;display:grid;place-items:center;background:var(--blue);color:var(--tint);flex:none}.icon.aqua{background:var(--aqua);color:var(--teal)}
+.copy{flex:1;min-width:0}.copy strong{display:block;font-size:15px;font-weight:600}.copy small{display:block;line-height:1.5;margin-top:2px}
+.switch{flex:none;width:43px;height:26px;display:flex;align-items:center;background:var(--off);border-radius:17px;padding:2px;transition:background .2s}
+.switch:before{content:"";width:22px;height:22px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002,0 2px 5px #0001;transition:transform .22s cubic-bezier(.3,.7,.4,1)}
+[aria-checked="true"] .switch{background:var(--on)}[aria-checked="true"] .switch:before{transform:translateX(17px)}
+#renew:before{position:absolute;content:"";height:1px;left:58px;top:0;right:0;background:var(--line)}
+.note{text-align:center;padding:11px 0 0}.foot{justify-content:center;gap:5px;padding-top:13px}.foot svg{width:15px;height:15px;color:var(--teal)}
+.setting{margin:0 15px;padding:10px 0 14px;border-top:1px solid var(--line)}
+.control{font-size:13px;font-weight:520}.control output,.anno{font-variant-numeric:tabular-nums;color:var(--tint);font-weight:650}
+#range{--fill:30%;display:block;width:100%;height:29px;margin:3px 0 0;padding:0;appearance:none;background:transparent;cursor:pointer;touch-action:pan-y}
+#range::-webkit-slider-runnable-track{height:5px;border-radius:10px;background:linear-gradient(to right,var(--button) var(--fill),var(--track) var(--fill))}
+#range::-moz-range-track{height:5px;border-radius:10px;background:linear-gradient(to right,var(--button) var(--fill),var(--track) var(--fill))}
+#range::-webkit-slider-thumb{appearance:none;border:0;border-radius:50%;height:22px;width:22px;margin-top:-8.5px;background:white;box-shadow:0 2px 6px #0a254738,0 0 0 1px #07254812}
+#range::-moz-range-thumb{border:0;border-radius:50%;height:22px;width:22px;background:white;box-shadow:0 2px 6px #0a254738,0 0 0 1px #07254812}
+.digits{color:var(--sub);font-size:11px;margin-top:2px}.digits button{color:var(--sub);min-width:34px;text-align:left}.digits button:last-child{text-align:right}.digits button:hover{color:var(--tint)}
+.brow{width:calc(100% - 29px);margin-left:14px;padding:13px 0 13px 44px;border-top:1px solid var(--line);font-size:14px}.brow svg{width:14px;height:14px;color:var(--sub);transform:rotate(180deg)}
+.detailHero{text-align:center;padding:24px 0 16px}.detailHero h3{font-size:20px;line-height:1.3;margin:0 0 6px}.detailHero .sub{font-size:13px}
+.timebox{text-align:center;padding:21px 20px 19px}
+.big{font-size:62px;line-height:1.2;letter-spacing:-.05em;font-weight:610;font-variant-numeric:tabular-nums}
+.timebox .unit{font-size:16px;font-weight:550;color:var(--sub);margin-left:7px}
+.step{background:var(--bar);width:138px;height:39px;margin:14px auto 0;border-radius:12px}
+.step button{height:100%;flex:1;border-radius:12px;color:var(--tint);display:grid;place-items:center}
+.step button:not(:disabled):hover{background:var(--blue)}.step button svg{stroke-width:2.2;width:18px}
+.step:before{content:"";height:20px;width:1px;background:var(--line);order:2}.step button:last-child{order:3}
+#detailReset{display:flex;justify-content:center;margin:8px auto 0;min-height:32px}
+.presets{margin-top:9px;border-radius:11px;padding:3px;gap:1px}
+.presets button{font-size:12px;gap:0;flex:1;min-height:33px;padding:6px 3px;border-radius:8px}
+.presets button[aria-pressed="true"]{color:var(--tint)}
+#custom{justify-content:space-between;margin-top:10px;font-size:13px}.picker{display:flex;align-items:center;gap:10px}.picker .step{width:92px;height:32px;margin:0;border-radius:9px}
+#customVal{font-size:15px;min-width:34px;font-variant-numeric:tabular-nums;font-weight:620;text-align:right}
+.warning{color:var(--warn)!important}.info{padding:16px;margin-top:20px}.info h3{font-size:16px;margin-bottom:10px}.info p{font-size:13px;color:var(--sub);line-height:1.65}.info p+p{margin-top:10px}
+.siteRow{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:52px;width:100%;font-size:13px;text-align:left}.siteRow+.siteRow{border-top:1px solid var(--line)}.siteRow svg{width:16px;height:16px;color:var(--tint)}
+.editorial{min-width:0;padding:3px 4px 3px 0}
+.descriptor{font-size:13px;color:var(--sub);font-weight:570;gap:9px}
+.badge{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:8px;background:var(--ink);color:var(--paper);font-weight:650}
+.recommend{color:var(--green);font-size:12px;display:inline-flex;align-items:center;gap:4px}.recommend svg{width:15px;height:15px}
+.editorial h2{font-size:clamp(26px,3.1vw,34px);line-height:1.25;font-weight:670;letter-spacing:-.035em;margin:13px 0 9px}
+.explain{font-size:15px;line-height:1.75;color:var(--sub);margin-bottom:22px}
+.sim{padding:18px 19px;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:0 3px 8px #18284304}
+.sim-head h3{font-size:16px;font-weight:600}.sim-head .sub{font-size:12px}
+.sim-head{margin-bottom:12px}
+.demo{background:var(--bar);border-radius:13px;padding:15px 13px}
+.line{gap:9px}.line svg{width:21px;color:var(--teal)}.line .msg{flex:1;min-width:0;font-size:14px;font-weight:550;line-height:1.5}
+.line .link{font-weight:600;flex:none;font-size:13px}
+.meter{height:4px;background:var(--track);border-radius:8px;overflow:hidden;margin-top:11px}.meter i{display:block;height:100%;width:100%;background:var(--button);border-radius:8px;transform-origin:left}
+.simulatedSite{position:relative;background:var(--bar);padding:0 9px 11px;border-radius:12px;border:1px solid var(--line)}
+.browserTop{display:flex;justify-content:center;align-items:center;padding:7px 0 9px;font-size:11px;color:var(--sub);line-height:1.3;gap:4px}.browserTop svg{width:12px;height:12px}
+.simulatedSite .demo{background:var(--card);box-shadow:0 3px 12px #0c204914;padding:10px 12px}.simulatedSite .meter{margin-top:6px}
+.actions{gap:10px;margin-top:13px}
+.primary,.secondary{font-size:14px;border-radius:11px;flex:1;min-height:41px;padding:9px 8px;font-weight:550}
+.primary{background:var(--button);color:white}.secondary{background:var(--blue);color:var(--tint)}
+.primary svg{width:14px;height:14px;margin-right:5px;vertical-align:-2px}
+.caption{font-size:12px;color:var(--sub);margin-top:11px;line-height:1.6}
+.trade{display:flex;gap:7px;align-items:flex-start;font-size:13px;color:var(--sub);line-height:1.72;margin-top:17px}
+.trade svg{margin-top:3px;width:16px;height:16px}
+.comparison{margin-top:24px;border-top:1px solid var(--line);padding-top:18px}
+.comparison h2{font-size:16px;font-weight:620;margin-bottom:11px}.choices{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}.summary{display:flex;align-items:flex-start;justify-content:flex-start;gap:10px;text-align:left;padding:8px;border-radius:10px;font-size:14px}.summary b{font-size:14px}.summary small{display:block;margin-top:4px;line-height:1.65}
+.summary i{font-size:12px;font-style:normal;background:var(--bar);color:var(--sub);flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:7px;font-weight:600}
+.summary[aria-current="page"] i{color:var(--tint);background:var(--blue)}
+.insight{font-size:13px;color:var(--sub);padding:14px 5px 0;line-height:1.7}
+.insight b{color:var(--ink)}
+.end{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);font-size:12px;color:var(--sub);margin-top:23px;padding-top:14px}
+@media(max-width:860px){
+main{max-width:600px;padding:20px 16px}.layout{grid-template-columns:1fr;gap:24px}.toolbar{flex-wrap:wrap;gap:8px;margin:15px 0 12px}.switcher{width:100%}.switcher a{flex:1;padding:9px 4px}.choice{width:100%;justify-content:flex-end}.stage{min-height:0;padding:23px 14px}.editorial{padding:0 4px}.choices{grid-template-columns:1fr;gap:5px}.summary{padding:9px 5px}.explain{margin-bottom:16px}.comparison{margin-top:21px}.end{flex-wrap:wrap;gap:5px}
+}
+@media(max-width:500px){
+main{padding:16px 12px}.top{padding-bottom:14px}.brand h1{font-size:19px}.brand p{font-size:11px}.brand img{width:34px;height:34px}.brand{gap:8px}.tools{gap:0}.tool{font-size:12px;padding:5px 7px}.tool span{display:none}.switcher a{gap:4px;font-size:12px;min-height:36px}.switcher a b{font-size:13px}.stage{padding:17px 10px;border-radius:20px}.popup{padding:14px 12px 12px}.row{gap:9px;padding:13px 12px}.setting{margin:0 12px}.hero{padding:14px 0}.hero h3{font-size:21px}.sim{padding:14px}.editorial h2{font-size:25px}.copy small{font-size:11px}.icon{width:30px;height:30px}.switch{width:40px;height:24px}.switch:before{width:20px;height:20px}[aria-checked=true] .switch:before{transform:translateX(16px)}#renew:before{left:51px}.presets button{padding:6px 2px;font-size:12px}.brow{padding-left:37px}.details{gap:6px}.summary small{font-size:13px}.choice select{font-size:13px}.note{font-size:11px}.line .msg{font-size:13px}
+}
+@media(max-width:350px){.switcher a span{display:none}.switcher a b{font-size:15px}.row{gap:7px;padding-inline:8px}.simulatedSite .demo{padding:9px}.actions{gap:5px}.primary,.secondary{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media print{.tools,.end{display:none}.stage{print-color-adjust:exact}.layout{grid-template-columns:1fr 1fr;gap:24px}main{padding:12px}.comparison{break-inside:avoid}}
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="key" viewBox="0 0 24 24"><path d="M13 13a5.5 5.5 0 1 0-2-2L3 19v2h4v-3h3v-2z"/><circle cx="16.8" cy="7.2" r=".8"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><path d="M4.2 7.5A9 9 0 1 1 3 13M4.2 3v5h5M12 7.5v5l3 1.5"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 6-5 9.5-8 11-3-1.5-8-5-8-11V5z"/><path d="m8.6 12 2.1 2.2 4.9-5"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M20.7 14.4a9 9 0 0 1-11.1-11 9 9 0 1 0 11.1 11Z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m8 8h2M12 20v2M2 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+<symbol id="minus" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
+<symbol id="playIcon" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z" fill="currentColor" stroke-width="2"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5L20 6.5" stroke-width="2.7"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+<main>
+<header class="top">
+<div class="brand"><img alt="" src="data:image/png;base64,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"><div><h1>轻续 · 登录延时</h1><p>交互设计评审　/　每个网站单独设置</p></div></div>
+<div class="tools"><button id="theme" class="tool" aria-label="切换明暗主题"><svg><use id="themeIcon" href="#moon"/></svg><span id="themeText">深色</span></button><button id="reset" class="tool" title="重置所有演示设置" aria-label="重置所有演示设置"><svg><use href="#clock"/></svg><span>重置演示</span></button></div>
+</header>
+<div class="toolbar">
+<nav class="switcher" aria-label="设计方案">
+<a href="#A" data-id="A"><b>A</b> 首页滑杆</a>
+<a href="#B" data-id="B"><b>B</b> 详情步进器</a>
+<a href="#C" data-id="C"><b>C</b> 快捷预设</a>
+</nav>
+<label class="choice">示例网站<select id="website" aria-label="切换示例网站"><option>portal.example.com</option><option>docs.example.org</option><option>work.example.net</option></select><svg><use href="#arrow"/></svg></label>
+</div>
+<div class="layout">
+<section class="stage" aria-label="可操作的扩展弹窗">
+<div class="popup">
+<div class="head">
+<div class="app"><img alt="" src="data:image/png;base64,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"><b>轻续</b></div>
+<button class="link" id="goSites">管理网站</button>
+<button class="link" id="backBtn" hidden><svg><use href="#back"/></svg>返回</button>
+</div>
+<div id="home">
+<div class="hero">
+<span id="status" class="status">本站已启用</span>
+<h3 class="domain">portal.example.com</h3>
+<p class="sub">仅限此网站及当前端口</p>
+</div>
+<div class="card">
+<button class="row" id="login" role="switch" aria-checked="true" aria-label="自动登录">
+<span class="icon"><svg><use href="#key"/></svg></span>
+<span class="copy"><strong>自动登录</strong><small id="loginSub">Chrome 填好后，提交一次</small></span>
+<span class="switch"></span>
+</button>
+<div id="slider" class="setting">
+<div class="control"><label for="range">提交前等待</label><output id="rangeVal" for="range">3 秒</output></div>
+<input id="range" type="range" min="0" max="10" step="1" value="3">
+<div class="digits"><button data-set="0" aria-label="设为 0 秒">立即</button><button data-set="5">5 秒</button><button data-set="10">10 秒</button></div>
+</div>
+<button class="brow" id="toDetail" hidden>提交前等待<span class="details"><span id="rowVal" class="anno"></span><svg><use href="#back"/></svg></span></button>
+<section class="setting" id="quick" hidden>
+<div class="control"><span>提交前等待</span><output id="quickVal">3 秒</output></div>
+<div class="presets" role="group" aria-label="选择延时">
+<button data-preset="0">立即</button><button data-preset="1">1 秒</button><button data-preset="3">3 秒</button><button data-preset="5">5 秒</button><button id="customBtn">自定义</button>
+</div>
+<div id="custom" class="middle" hidden>
+<span>自定义时间</span><div class="picker"><span id="customVal"></span><div class="step"><button data-delta="-1" aria-label="自定义减少 1 秒"><svg><use href="#minus"/></svg></button><button data-delta="1" aria-label="自定义增加 1 秒"><svg><use href="#plus"/></svg></button></div></div>
+</div>
+</section>
+<button class="row" id="renew" role="switch" aria-checked="true" aria-label="会话保活">
+<span class="icon aqua"><svg><use href="#clock"/></svg></span>
+<span class="copy"><strong>会话保活</strong><small>使用期间，确认网站的续期提示</small></span>
+<span class="switch"></span>
+</button>
+</div>
+<p class="note" id="note"></p>
+</div>
+<div id="detail" hidden>
+<div class="detailHero"><h3>提交前等待</h3><p class="sub domain"></p></div>
+<div class="card timebox">
+<div><output id="big" class="big">3</output><span class="unit">秒</span></div>
+<div class="step" role="group" aria-label="调整登录延时"><button data-delta="-1" aria-label="减少 1 秒"><svg><use href="#minus"/></svg></button><button data-delta="1" aria-label="增加 1 秒"><svg><use href="#plus"/></svg></button></div>
+<button id="detailReset" class="link" data-set="3">恢复默认 3 秒</button>
+<p class="sub">0 至 10 秒，每次调整 1 秒</p>
+</div>
+<p class="note" id="bNote"></p>
+</div>
+<div id="sites" class="card info" hidden><h3>网站设置</h3><p>点击网站，查看它自己的开关与延时。</p><div id="siteList"></div></div>
+<div id="privacy" class="card info" hidden><h3>隐私与安全</h3><p>此演示只使用示例域名。开关和延时仅保留在当前页面的内存里，刷新即恢复默认。</p><p>正式扩展只检查自动填充状态和表单结构，不读取密码值。提交前还要复核同源、前台和校验状态。</p><p>0 秒不额外等待。只在信任的网站使用立即提交。</p></div>
+<button class="foot" id="privacyBtn" style="width:100%"><svg><use href="#shield"/></svg>不读密码 · 仅存本机</button>
+</div>
+</section>
+<section class="editorial">
+<div class="descriptor"><span class="badge" id="badge">A</span><span id="name"></span><span id="rec" class="recommend"><svg><use href="#check"/></svg>推荐</span></div>
+<h2 id="title"></h2><p id="explain" class="explain"></p>
+<div class="sim">
+<div class="sim-head"><h3>试一次自动登录</h3><span id="simType" class="sub"></span></div>
+<div id="simWrap"><div id="mock" class="browserTop" hidden><svg><use href="#lock"/></svg><span class="domain"></span></div>
+<div id="demo" class="demo"><div class="line"><svg><use id="demoIcon" href="#clock"/></svg><span id="message" class="msg" role="status" aria-live="polite"></span><button id="cancel" class="link" hidden>取消本次</button></div>
+<div class="meter" id="meter"><i id="progress"></i></div></div></div>
+<div class="actions"><button class="primary" id="play"><svg><use href="#playIcon"/></svg><span id="playLabel">开始模拟</span></button><button class="secondary" id="edit">模拟手动修改</button></div>
+<p class="caption" id="caption"></p>
+</div>
+<p class="trade"><svg><use href="#info"/></svg><span id="trade"></span></p>
+</section>
+</div>
+<section class="comparison">
+<h2>三种方案怎么选</h2>
+<div class="choices">
+<button class="summary" data-id="A"><i>A</i><span><b>最容易发现</b><small>打开弹窗就能调整，适合首次配置。</small></span></button>
+<button class="summary" data-id="B"><i>B</i><span><b>首页最简洁</b><small>多点一次进入详情，适合设好后少改动。</small></span></button>
+<button class="summary" data-id="C"><i>C</i><span><b>最方便取消</b><small>常用秒数一键切换，登录页保留取消入口。</small></span></button>
+</div>
+<p class="insight"><b>建议采用 A 的首页滑杆，搭配 C 的页内取消。</b> 初始等待 3 秒，给用户留出改选账号的时间。选择 0 秒仍会执行安全检查，检查通过后立即提交，没有撤销窗口。</p>
+</section>
+<footer class="end"><span>仅供交互评审 · 无真实提交、无联网、无持久化</span><span>切换示例网站可分别调整，刷新后重置</span></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const each=(sel,fn)=>document.querySelectorAll(sel).forEach(fn);
+const copy={
+ A:['首页滑杆','直接拖到想要的秒数','打开自动登录，滑杆就在开关下方。拖动滑块，或点按下方刻度。这个网站的等待时间会立即更新。','首页多占一行。滑块可以用方向键微调，避免手指拖过头。'],
+ B:['二级详情页','每次精确调整 1 秒','用加减键设定等待时间，点“返回”查看首页。再次点“提交前等待”即可回到这里。','适合只改一两秒。跨越多个刻度时，需要连续点按。'],
+ C:['快捷预设与页内取消','常用时间，一点选好','选择立即、1 秒、3 秒或 5 秒，也可以展开自定义。开始模拟后，在登录页提示中取消本次操作。','提示会占用少量网页空间。只在等待期间显示，取消后保留原有设置。']
+};
+const initial=()=>({login:true,renew:true,delay:3});
+const data={};let plan='A',view='home',previous='home',custom=false,run=null,phase='ready',reason='';
+const host=()=>$('website').value;
+const record=()=>data[plan+'|'+host()]??=initial();
+function selectPlan(id){
+ if(!Object.hasOwn(copy,id)) id='A';
+ stop();phase='ready';plan=id;view=plan==='B'&&record().login?'detail':'home';custom=![0,1,3,5].includes(record().delay);render();
+}
+function siteChanged(){
+ stop();phase='ready';view=plan==='B'&&record().login?'detail':'home';custom=![0,1,3,5].includes(record().delay);render()
+}
+function openView(v){
+ if(v==='privacy'||v==='sites')previous=view;
+ view=v;render();
+}
+function stop(){if(run)clearInterval(run.timer);run=null}
+function cancel(text){if(!run)return;stop();phase='cancelled';reason=text;display()}
+function changed(){
+ if(run)cancel('设置已变更，已取消本次模拟');
+ else phase='ready';
+ render()
+}
+function setDelay(v,keepCustom=false){record().delay=Math.min(10,Math.max(0,Math.round(v)));if(plan==='C'&&!keepCustom)custom=false;changed()}
+function render(){
+ const cur=record(),d=cur.delay,yes=cur.login,setting=d?d+' 秒':'立即提交',p=copy[plan];
+ document.documentElement.dataset.plan=plan;
+ each('[data-id]',el=>{if(el.dataset.id===plan)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')});
+ each('.domain',el=>el.textContent=host());
+ for(const section of ['home','detail','privacy','sites'])$(section).hidden=view!==section;
+ $('goSites').hidden=view!=='home';$('backBtn').hidden=view==='home';$('privacyBtn').hidden=view==='privacy'||view==='sites';
+ $('status').textContent=yes||cur.renew?'本站已启用':'本站未启用';$('status').classList.toggle('off',!yes&&!cur.renew);
+ $('login').setAttribute('aria-checked',yes);$('renew').setAttribute('aria-checked',cur.renew);
+ $('loginSub').textContent=yes?'Chrome 填好后，提交一次':'开启后可设置等待时间';
+ $('slider').hidden=!yes||plan!=='A';$('toDetail').hidden=!yes||plan!=='B';$('quick').hidden=!yes||plan!=='C';
+ $('range').value=d;$('range').style.setProperty('--fill',d*10+'%');$('range').setAttribute('aria-valuetext',setting);
+ for(const k of ['rangeVal','quickVal','rowVal'])$(k).textContent=setting;
+ $('big').textContent=d;$('customVal').textContent=d+' 秒';
+ each('[data-delta]',b=>b.disabled=+b.dataset.delta<0?d===0:d===10);
+ each('[data-preset]',b=>b.setAttribute('aria-pressed',!custom&&+b.dataset.preset===d));
+ $('customBtn').setAttribute('aria-pressed',custom);$('customBtn').setAttribute('aria-expanded',custom);$('custom').hidden=!custom;
+ const note=yes?(d?'仅在前台提交，手动修改会取消本次操作。':'安全检查通过后立即提交，无法撤销。'):'自动登录已关闭，等待时间暂不生效。';
+ for(const key of ['note','bNote']){$(key).textContent=note;$(key).classList.toggle('warning',yes&&d===0)}
+ $('badge').textContent=plan;$('name').textContent=p[0];$('rec').hidden=plan!=='A';$('title').textContent=p[1];$('explain').textContent=p[2];$('trade').textContent=p[3];
+ $('mock').hidden=plan!=='C';$('simWrap').classList.toggle('simulatedSite',plan==='C');$('simType').textContent=plan==='C'?'登录页提示预览':'仅模拟，不会发送';
+ if(view==='sites'){
+  $('siteList').replaceChildren();
+  [...$('website').options].forEach(opt=>{
+   const item=document.createElement('button');item.className='siteRow';
+   const name=document.createElement('span');name.textContent=opt.value;
+   const state=data[plan+'|'+opt.value]||initial(),detail=document.createElement('span');detail.className='anno';detail.textContent=state.login?state.delay?state.delay+' 秒':'立即':'已关闭';
+   item.append(name,detail);item.onclick=()=>{$('website').value=opt.value;siteChanged()};$('siteList').append(item)
+  });
+ }
+ display()
+}
+function display(){
+ const running=!!run,cur=record(),d=cur.delay;
+ $('cancel').hidden=!running;$('play').disabled=!cur.login||running;$('edit').disabled=!running;
+ $('playLabel').textContent=running?'倒计时中':phase==='ready'?'开始模拟':'再次模拟';
+ $('meter').hidden=!running;$('demoIcon').setAttribute('href',phase==='done'?'#check':phase==='cancelled'?'#shield':'#clock');
+ let msg='';
+ if(!cur.login)msg='请先开启自动登录';
+ else if(running){const left=Math.max(0,run.end-performance.now());msg=Math.ceil(left/1000)+' 秒后自动登录';$('progress').style.transform='scaleX('+(left/run.ms)+')'}
+ else if(phase==='done')msg='模拟完成 · 触发一次提交';
+ else if(phase==='cancelled')msg=reason;
+ else msg=d?'安全检查通过后等待 '+d+' 秒':'安全检查通过后立即提交';
+ if($('message').textContent!==msg)$('message').textContent=msg;
+ $('caption').textContent=!cur.login?'开启后，这个网站将沿用已设置的等待时间。':!d?'0 秒没有取消窗口。此演示只更新页面状态。':running?'点“取消本次”或按 Esc 停止，也可模拟手动修改。':phase==='cancelled'?'保留本站设置，本次不会再自动尝试。':'模拟从安全检查通过开始。等待期间可取消或修改表单。';
+}
+function begin(){
+ if(run||!record().login)return;
+ const ms=record().delay*1000;
+ if(!ms){phase='done';display();return}
+ phase='running';run={ms,end:performance.now()+ms};
+ run.timer=setInterval(()=>{
+  if(!run)return;
+  if(document.hidden){cancel('页面已离开前台，已取消');return}
+  if(performance.now()>=run.end){stop();phase='done'}
+  display()
+ },45);
+ display()
+}
+each('.summary',el=>el.onclick=()=>{if(location.hash==='#'+el.dataset.id)selectPlan(el.dataset.id);else location.hash=el.dataset.id;window.scrollTo(0,0)});
+$('login').onclick=()=>{record().login=!record().login;changed()};
+$('renew').onclick=()=>{record().renew=!record().renew;render()};
+$('privacyBtn').onclick=()=>openView('privacy');
+$('goSites').onclick=()=>openView('sites');
+$('backBtn').onclick=()=>openView(view==='detail'?'home':previous);
+$('toDetail').onclick=()=>openView('detail');
+$('range').oninput=e=>setDelay(Number(e.target.value));
+each('[data-set]',el=>el.onclick=()=>setDelay(+el.dataset.set));
+each('[data-preset]',el=>el.onclick=()=>setDelay(+el.dataset.preset));
+each('[data-delta]',el=>el.onclick=()=>setDelay(record().delay+Number(el.dataset.delta),true));
+$('customBtn').onclick=()=>{custom=true;render()};
+$('website').onchange=siteChanged;
+$('cancel').onclick=()=>cancel('已取消，本次不提交');
+$('edit').onclick=()=>cancel('已手动修改，本次不提交');
+$('play').onclick=begin;
+$('reset').onclick=()=>{Object.keys(data).forEach(k=>delete data[k]);$('website').selectedIndex=0;selectPlan(plan)};
+function theme(dark){document.documentElement.classList.toggle('dark',dark);$('themeIcon').setAttribute('href',dark?'#sun':'#moon');$('themeText').textContent=dark?'浅色':'深色'}
+$('theme').onclick=()=>theme(!document.documentElement.classList.contains('dark'));
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&run)cancel('已取消，本次不提交')});
+window.addEventListener('visibilitychange',()=>{if(document.hidden)cancel('页面已离开前台，已取消')});
+window.addEventListener('blur',()=>cancel('页面已离开前台，已取消'));
+window.addEventListener('hashchange',()=>selectPlan(location.hash.slice(1).toUpperCase()));
+theme(new URLSearchParams(location.search).get('theme')==='dark');
+selectPlan(location.hash.slice(1).toUpperCase());
+</script>
+</body>
+</html>

@@ -6,6 +6,10 @@
 
 Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 JavaScript、HTML 和 CSS，零运行依赖，无需安装 Node 或编译。
 
+[下载 1.1.0 安装包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/main/dist/Qingxu-1.1.0.zip) · [测试报告](docs/Qingxu-1.1.0-QA.html) · [三套延迟交互设计](docs/Qingxu-Delay-Review.html)
+
+测试时，50 个专门设计的非登录表单均未被提交。4 个公开练习站中，3 个在按一次 Tab 后登录成功，1 个标明新密码的页面被拦截。详见[对应的测试记录](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50480299408)。HTML 文件下载后在浏览器打开即可。
+
 ## 使用
 
 1. 解压安装包。在电脑上打开 `chrome://extensions`，开启开发者模式，选择「加载已解压的扩展程序」，选中直接包含 manifest.json 的文件夹。如果你下载的是源码包，请选 extension 子目录。
