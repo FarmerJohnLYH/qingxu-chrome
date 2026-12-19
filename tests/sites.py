@@ -52,7 +52,7 @@ def test_site(ctx, demo, enable):
         result['status']='permission'
         if not enable(page,origin,login=False,renew=True):
             return result
-        # Configure login from a clean, credential-free tab state before the trial.
+        # Activate only the login switch. Reload to include document-start signals.
         result['status']='activation'
         page.bring_to_front()
         if not enable(page,origin,login=True,renew=False):
@@ -70,6 +70,19 @@ def test_site(ctx, demo, enable):
             page.wait_for_timeout(3400)
         if not result['posts']:
             result['after']=probe(page)
+            result['form']=page.evaluate("""() => {
+              const pw=document.querySelector('input[type=password]'), f=pw?.form;
+              if(!f) return null;
+              return {
+                method:f.method, same:new URL(f.action).origin===location.origin,
+                noValidate:f.noValidate,valid:f.matches(':valid'),
+                challenge:!!document.querySelector('[id*=captcha i],[class*=captcha i],.login-error:not(:empty),[role=alert]:not(:empty),[aria-invalid=true]'),
+                elements:[...f.elements].slice(0,12).map(n=>{
+                  const b=n.getBoundingClientRect(), hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);
+                  return [n.type,n.disabled,!!n.readOnly,n.contains(hit),n.localName==='button' && /^log\\s*in$|^sign\\s*in$/i.test(n.innerText.trim()),!!n.name];
+                })
+              }
+            }""")
             result['status']='no-submit'
             return result
         for _ in range(18):

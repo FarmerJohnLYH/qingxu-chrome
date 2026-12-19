@@ -38,8 +38,8 @@ def grant(popup, origin):
         buf = io.BytesIO()
         im.save(buf,format='PNG')
         data = subprocess.check_output(['tesseract','stdin','stdout','--psm','11','tsv'],input=buf.getvalue()).decode()
-        words = [w for w in csv.DictReader(io.StringIO(data), delimiter='\t') if w['text'].strip()]
-        print('Consent dialog', [w['text'] for w in words if w['text'].isascii()][:39])
+        words = [w for w in csv.DictReader(io.StringIO(data), delimiter='\t',quoting=csv.QUOTE_NONE) if w['text'].strip()]
+        
         matches = [w for w in words if w['text'].lower() == 'allow']
         if len(matches) == 1:
             w = matches[0]
@@ -62,6 +62,8 @@ def main(ctx):
     record('matrix',dom.locator('#summary').inner_text())
     record('failures',dom.locator('#results li.bad').all_text_contents())
     results['cases']=dom.locator('#results li').all_text_contents()
+    import popup_e2e
+    record('popup', popup_e2e.run(ctx,root/'out/preview'))
     # Keep one tab open.
     popup = ctx.new_page()
     popup.goto(worker.url.replace('worker.js','popup.html'))
@@ -83,7 +85,7 @@ def main(ctx):
     ready=[]
     for demo in SITES:
         try:
-            add_demo(manager, *demo[1:2], *demo[3:5])
+            add_demo(manager, demo[1], demo[3], demo[4])
             ready.append(demo)
         except Exception as e:
             print('Manager controls',manager.locator('cr-button:visible, button:visible, input:visible').evaluate_all('(els)=>els.map(e=>[e.id,e.type])').__str__()[:700])
@@ -94,7 +96,7 @@ def main(ctx):
     record('session',run(ctx,popup,enable))
     for demo in ready:
         record(demo[0],test_site(ctx,demo,enable))
-    assert not results['failures'] and results['no-grants'] and all(results['session'].values())
+    assert not results['failures'] and results['no-grants'] and all(results['session'].values()) and all(results['popup'].values())
     assert len(ready)==len(SITES) and all(results[d[0]]['success'] for d in ready)
 
 if __name__ == '__main__':

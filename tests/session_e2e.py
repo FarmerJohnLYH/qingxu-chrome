@@ -133,6 +133,16 @@ def run(context, popup, enable):
         page.wait_for_timeout(OBSERVE_MS)
         return count() == 0
 
+    def tab_state():
+        # Chromium may emulate document focus in multiple Playwright pages.
+        # Ask Chrome which tab is active in this popup's actual window.
+        return popup.evaluate("""async origin => {
+            const here = await chrome.tabs.getCurrent();
+            const tabs = await chrome.tabs.query({windowId: here.windowId, url: origin + '/*'});
+            if (tabs.length !== 1) return null;
+            return {id: tabs[0].id, site: tabs[0].active, popup: here.active};
+        }""", ORIGIN)
+
     phase = "setup"
     try:
         # Playwright checks routes in reverse registration order.
@@ -167,13 +177,25 @@ def run(context, popup, enable):
 
         phase = "background"
         visit("session")
+        before = tab_state()
         show_prompt()
         page.wait_for_timeout(300)
         popup.bring_to_front()
-        popup.wait_for_function("() => document.hasFocus() && !document.hidden")
-        results["renew_cancels_in_background"] = quiet() and page.evaluate(
-            "() => !document.hasFocus() || document.hidden"
+        start = tab_state()
+        page.wait_for_timeout(OBSERVE_MS)
+        clicks = count()
+        end = tab_state()
+        background = {"id": before["id"], "site": False, "popup": True} if before else None
+        results["renew_cancels_in_background"] = bool(
+            before and before["site"] and not before["popup"]
+            and start == end == background and clicks == 0
         )
+        print("Session background check", {
+            "browser_background": bool(background and start == end == background),
+            "document_focus": page.evaluate("() => document.hasFocus()"),
+            "document_hidden": page.evaluate("() => document.hidden"),
+            "renewal_clicks": clicks,
+        })
 
         phase = "logout"
         visit("session")

@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 build.py
           python3 tests/build_dom.py out/dom
+          python3 tests/preview.py out/preview
       - name: Set up Chrome for Testing
         run: |
           python3 -m pip install --quiet playwright==1.56.0 pillow

@@ -30,7 +30,7 @@ const chrome={
  }}
 };
 """.replace('$STATE',str(state))
-    js = mock+script.replace("void start();", "start().then(()=>page('"+('manage' if state==2 else 'privacy' if state==3 else 'current')+"'));")
+    js = "(() => {"+mock+script.replace("void start();", "start().then(()=>page('"+('manage' if state==2 else 'privacy' if state==3 else 'current')+"'));")+"\n})();"
     src = html.replace('icons/48.png',png).replace('<link rel="stylesheet" href="popup.css">','<style>'+css+(dark if state==4 else '')+'</style>').replace('<script src="popup.js" defer></script>','').replace('</body>','<script>'+js+'</script></body>')
     (out/(name+'.html')).write_text(src)
     if state==1: (out/'index.html').write_text(src)
