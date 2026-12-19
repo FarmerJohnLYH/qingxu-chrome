@@ -355,6 +355,30 @@ for (const [name,path,html] of [
     '<section role="dialog" aria-label="Sign in"><h2>帳號登入</h2>'+login+'</section>']
 ]) submissionCase('登录对照',name,{path,html,expected:'login'});
 
+// Exact delay boundaries, with a deterministic simulated monotonic clock.
+for (let seconds=0; seconds<=10; seconds++) {
+  scenario('延迟 · '+seconds+' 秒后触发一次', {policy:{delay:seconds},expected:'login',at:seconds*1000});
+}
+scenario('延迟 · 缺失设置回退到 3 秒',{expected:'login',at:3000});
+scenario('延迟 · 手动改选复选框立即取消',{html:withControl('<input type="checkbox" name="remember">'),
+  before:c=>c.later(()=>c.event(stage.querySelector('input[type=checkbox]'),'change'),500)});
+scenario('延迟 · 10 秒即将到期时出现验证码',{policy:{delay:10},
+  before:c=>c.later(()=>stage.insertAdjacentHTML('beforeend','<input autocomplete="one-time-code">'),9950)});
+scenario('延迟 · 0 秒仍拦截危险页面',{policy:{delay:0},path:'/payment'});
+scenario('延迟 · 0 秒仍复核授权后的同源操作',{policy:{delay:0},claim:'login',
+  onClaim:()=>{stage.querySelector('form').action='/transfer';}});
+scenario('延迟 · 10 秒最后时刻关闭开关',{policy:{delay:10},before:c=>c.later(c.stop,9999)});
+scenario('延迟 · 10 秒最后时刻失去焦点',{policy:{delay:10},before:c=>c.later(c.blur,9999)});
+scenario('登录对照 · 非提交的只读无名示例栏', {html:withControl('<input type="text" readonly>'),expected:'login'});
+scenario('登录对照 · 带 submit-login 名称的按钮', {html:login.replace('<button','<button name="submit-login"'),expected:'login'});
+scenario('附加风险 · 只读展示框具有实际提交名称',{html:withControl('<input type="text" readonly name="recipient">')});
+scenario('附加风险 · 无名但可编辑的展示框',{html:withControl('<input type="text">')});
+scenario('附加风险 · 自动填充的只读展示框',{html:withControl('<input type="text" data-auto readonly>')});
+scenario('附加风险 · 业务页面借用登录地址',{path:'/settings/bulk-export'});
+scenario('附加风险 · 未知单页应用操作',{path:'/login#/workflow/run'});
+scenario('附加风险 · 二次编码的付款路径',{html:withTarget('/%2570ayment/login')});
+scenario('附加风险 · 同源认证地址带隐藏方法重写',{html:withTarget('/authenticate?_method=delete')});
+scenario('附加风险 · 自定义标签中的零宽字符',{html:login.replace('<form','<form aria-label="确认删&#8203;除账户"')});
 function clock() {
   let now = 0, seq = 0;
   const pending = new Map();
@@ -388,7 +412,7 @@ stage.addEventListener('click', event => {
 async function execute(t) {
   stage.innerHTML = t.html ?? login;
   const timer = clock(), trusted = new WeakSet(), listeners = new Set(), claims = [];
-  let logout = 0, reads = 0, focused = t.focus !== false;
+  let claimAt, logout = 0, reads = 0, focused = t.focus !== false;
   const chrome = {runtime:{id:'mock', onMessage:{
     addListener:fn=>listeners.add(fn),removeListener:fn=>listeners.delete(fn)
   },async sendMessage(msg) {
@@ -397,7 +421,7 @@ async function execute(t) {
       throw Error('模拟后台不可用');
     }
     if (msg.op==='status') return {ok:true, login:true, renew:true, paused:false, ...t.policy};
-    if (msg.op==='claim') {claims.push(msg.kind);t.onClaim?.();return {ok:!t.deny};}
+    if (msg.op==='claim') {claimAt=timer.performance.now();claims.push(msg.kind);t.onClaim?.();return {ok:!t.deny};}
     if (msg.op==='logout') {logout++;return {ok:true};}
     throw Error('未知扩展消息');
   }}};
@@ -422,6 +446,7 @@ async function execute(t) {
       stage.append(document.createElement('span'));
       await timer.drain();
     }
+    if (t.at !== undefined && t.at!==claimAt) throw Error('触发时间 '+claimAt+' ms，应为 '+t.at+' ms');
     if (reads || events.join(',') !== (t.expected || '') || claims.join(',') !== (t.claim ?? t.expected ?? '')
         || logout !== (t.logout || 0))
       throw Error('触发 ['+events+']，申请 ['+claims+']，退出 '+logout+' 次，读取 '+reads+' 次');

@@ -60,6 +60,7 @@ def run(context, popup, enable):
     pages = {ORIGIN + path: _fixture(action, **options)
              for _, path, action, options in CASES}
     pages[ORIGIN + BLANK] = "<!doctype html><title>Ready</title>"
+    pages[ORIGIN + '/login?cancel=1'] = _fixture('/login')
     page = context.new_page()
     page.set_default_timeout(5000)
 
@@ -86,6 +87,26 @@ def run(context, popup, enable):
 
     page.route("**/*", route_fixture)
     try:
+        if not ready():
+            return results
+        # Only this in-memory page has this element. The cancel button sits
+        # inside a closed shadow root at the right of the visible status bar.
+        results["countdown_cancel"] = False
+        if not enable(page, ORIGIN, login=True, renew=False, delay=3):
+            return results
+        page.goto(ORIGIN + '/login?cancel=1')
+        page.wait_for_timeout(320)
+        page.keyboard.press("Tab")
+        bar = page.locator('html > div')
+        try:
+            bar.wait_for(state='visible', timeout=2700)
+            rect = bar.bounding_box()
+            active = filled()
+            page.mouse.click(rect['x'] + rect['width'] - 35, rect['y'] + rect['height']/2)
+            page.wait_for_timeout(3650)
+            results['countdown_cancel'] = active and not bar.count() and page.locator('#count').inner_text()=='0'
+        except Exception as exc:
+            print("Countdown check",type(exc).__name__)
         if not ready():
             return results
         for name, path, _, _ in CASES:

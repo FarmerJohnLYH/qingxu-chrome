@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [offline, public]
+        suite: [offline, public, beta]
     env:
       SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
@@ -33,7 +33,9 @@ jobs:
       - name: Set up Chrome for Testing
         run: |
           python3 -m pip install --quiet playwright==1.56.0 pillow
-          url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json | jq -r '.channels.Stable.downloads.chrome[] | select(.platform=="linux64") | .url')
+          channel=Stable
+          if [[ "$SUITE" == beta ]]; then channel=Beta; fi
+          url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json | jq -r --arg channel "$channel" '.channels[$channel].downloads.chrome[] | select(.platform=="linux64") | .url')
           [[ "$url" == https://storage.googleapis.com/chrome-for-testing-public/* ]]
           curl -fsSL --retry 2 "$url" -o "$RUNNER_TEMP/chrome.zip"
           unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"

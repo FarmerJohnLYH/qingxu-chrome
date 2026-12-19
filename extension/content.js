@@ -28,7 +28,11 @@
       const path = decodeURIComponent(u.pathname);
       if (unsafe(u.href) || outURL.test(u.href) || /%[a-f\d]{2}/i.test(path)
           || suspicious(path) || suspicious(decodeURIComponent(u.hash))) return false;
-      if (target && !loginRoute.test(path)) return false;
+      const entry = /^\/(?:index|home|portal)?(?:\.(?:php|asp|aspx|jsp|html?))?\/?$/i;
+      const loginHash = /^#\/?(?:log[-_]?in|sign[-_]?in|登录|登錄|登入)\/?$/i.test(decodeURIComponent(u.hash));
+      if (!loginRoute.test(path) && (target || (!entry.test(path) &&
+          !(loginHash && /^\/profile\.php$/i.test(path))))) return false;
+      if (u.hash && !loginHash) return false;
       for (const [k,v] of u.searchParams) {
         if (reserved.test(k.replace(/[^a-z]/gi,'')) || suspicious(k) || suspicious(v) || /%[a-f\d]{2}/i.test(k+v)) return false;
       }
@@ -62,7 +66,7 @@
       if (reserved.test(name) || suspicious(name) || el.matches('[autocomplete*="cc-" i],[dirname]')) return false;
       if (el.type==='hidden' && name && !/^(?:csrf(?:middleware)?token|csrf|xsrf(?:token)?|token|requestverificationtoken|authenticitytoken|nonce|return(?:to|url)?|redirect(?:uri|url|to)?|next|rememberme|utf8|execution|viewstate|eventvalidation|viewstategenerator)$/.test(name)) return false;
       if (el.type==='checkbox' && !/^(?:remember(?:me|user|username|login)?|keepmesignedin|stayloggedin|staysignedin|persistent|persistlogin)$/.test(name)) return false;
-      if (el.type==='submit' && name && !/^(?:login|signin|logon|submit|submitbutton|btnlogin|loginbutton|commit)$/.test(name)) return false;
+      if (el.type==='submit' && name && !/^(?:login|signin|logon|submit|submitlogin|submitbutton|btnlogin|loginbutton|commit)$/.test(name)) return false;
     }
     return true;
   }
@@ -117,7 +121,11 @@
         || !permittedRoute(url, true)) return;
     const controls = many('input,button,textarea,select').filter(el => el.form === form);
 
-    const users = controls.filter(el => el.localName === 'input' && ['text','email','tel'].includes(el.type));
+    // Read-only, nameless text samples are excluded from native form data.
+    // Named, editable, required, autofilled or password controls are never ignored.
+    const users = controls.filter(el => el.localName === 'input' && ['text','email','tel'].includes(el.type)
+      && !(el.type==='text' && el.readOnly && !el.required && !attr(el,'name')
+        && !attr(el,'autocomplete') && !el.matches(':autofill')));
     const submitters = controls.filter(el => el.type === 'submit');
     if (controls.some(el => el.hasAttribute('form')) || users.length !== 1 || !auto(users[0]) || submitters.length !== 1 ||
         controls.some(el => !['text','email','tel','password','hidden','checkbox','submit','button'].includes(el.type))
@@ -184,7 +192,9 @@
         resolve(ok);
       }
       cancelWait = () => finish(false);
-      cancel.addEventListener('click', () => { manual=true; epoch++; finish(false); });
+      const abort = () => { manual=true; epoch++; finish(false); };
+      cancel.addEventListener('pointerdown',abort);
+      cancel.addEventListener('click',abort);
       document.documentElement.append(host);
       const end = performance.now()+seconds*1000;
       function show() {
@@ -334,6 +344,7 @@
   for (const name of ['change','input']) listen(name, fieldChange);
   for (const name of ['focus','pageshow','DOMContentLoaded','visibilitychange','hashchange','popstate']) listen(name, wake);
   listen('submit',onSubmit);
+  listen('scroll',() => { if (policy?.login && !manual && !attempted) schedule(); });
   function deactivate(e) {
     if (e.type==='blur' && e.target!==window) return;
     if (e.type==='visibilitychange' && !document.hidden) return;

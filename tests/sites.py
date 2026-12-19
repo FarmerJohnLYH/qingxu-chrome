@@ -69,6 +69,13 @@ def test_site(ctx, demo, enable):
             result['tab_ms']=int(1000*(time.monotonic()-start))
             page.keyboard.press("Tab")
             result['interaction']='Tab'
+            page.wait_for_timeout(360)
+            if not result['posts'] and label=='expand':
+                # Realistic user scroll only. Never click Login or dismiss overlays.
+                box=page.locator('input[type=password]').first.bounding_box()
+                if box and box['y']>page.evaluate('innerHeight')*0.6:
+                    page.mouse.wheel(0,int(box['y']-page.evaluate('innerHeight')*0.48))
+                    result['interaction']='Tab + scroll'
             page.wait_for_timeout(4900)
         if not result['posts']:
             result['after']=probe(page)
@@ -104,7 +111,7 @@ def test_site(ctx, demo, enable):
         if local and result['success']:
             page.goto(origin+path,wait_until='load')
             page.keyboard.press("Tab")
-            page.wait_for_timeout(2100)
+            page.wait_for_timeout(4000)
             result['no_repeat']=result['posts']==1
         return result
     except Exception as exc:
