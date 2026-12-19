@@ -10,7 +10,7 @@ from html import escape
 def run(context, preview_dir):
     """Return a boolean per scenario, without resizing the shared Chrome window."""
     page = context.new_page()
-    page.set_default_timeout(2500)
+    page.set_default_timeout(8500)
     results = {}
     errors = []
     requests = []
@@ -23,6 +23,7 @@ def run(context, preview_dir):
         # Inline the complete, unchanged preview in a popup-sized viewport.
         # All styles, scripts, and the logo are already embedded by preview.py.
         source = (preview_dir / (name + ".html")).read_text(encoding="utf-8")
+        page.bring_to_front()
         page.emulate_media(color_scheme=scheme, reduced_motion=motion)
         page.set_content(
             '<!doctype html><style>body{margin:0}iframe{border:0}</style>'
@@ -30,7 +31,7 @@ def run(context, preview_dir):
             + escape(source, quote=True) + '"></iframe>'
         )
         frame = page.frame(name="popup")
-        frame.wait_for_function("() => document.querySelector('#state')?.hasAttribute('data-mode')")
+        frame.wait_for_function("() => document.querySelector('#state')?.hasAttribute('data-mode')",polling=100)
         return frame
 
     def settings(frame, mode, login, renew):

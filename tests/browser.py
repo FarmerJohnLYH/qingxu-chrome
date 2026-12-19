@@ -116,7 +116,19 @@ def main(ctx):
     if not public:
         assert all(results['session'].values()) and all(results['popup'].values()) and all(results['risk'].values())
         assert all(results[d[0]].get('no_repeat') for d in ready)
-    assert len(ready)==len(trials) and all(results[d[0]]['success'] for d in ready)
+    assert len(ready)==len(trials)
+    if public:
+        record('site_logins',sum(results[d[0]]['success'] for d in trials))
+        # Expand Testing explicitly declares a new password. Require abstention
+        # whenever that signal is present. Keep the four-site metric separate.
+        for d in trials:
+            trial=results[d[0]]
+            if d[0]=='expand' and trial.get('before',{}).get('new_password'):
+                assert trial['status']=='new-password-blocked' and not trial['success']
+            else:
+                assert trial['success']
+    else:
+        assert all(results[d[0]]['success'] for d in ready)
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:

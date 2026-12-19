@@ -93,6 +93,12 @@ def test_site(ctx, demo, enable):
               }
             }""")
             result['status']='no-submit'
+            # Independently require proof of an explicit new-password marker
+            # AND native filling. A blocked case never counts as a login.
+            if (result['before']['new_password'] and result['after']['new_password']
+                and result['before']['both_filled'] and result['after']['both_filled']
+                and result['posts']==0):
+                result['status']='new-password-blocked'
             return result
         for _ in range(18):
             page.wait_for_timeout(400)
@@ -123,6 +129,9 @@ def test_site(ctx, demo, enable):
 def probe(page):
     return page.evaluate("""() => ({
       focused: document.hasFocus(),
+      new_password: !!document.querySelector('input[type=password][autocomplete~="new-password" i]'),
+      both_filled: !!document.querySelector('input[type=password]:autofill') &&
+                   !!document.querySelector('input[type=text]:autofill,input[type=email]:autofill'),
       fields:[...document.querySelectorAll('input')].filter(e=>['email','text','password','tel'].includes(e.type))
       .slice(0,6).map(e=>[e.type,e.matches(':autofill'),e.matches(':valid'),e.required]),
       submit:document.querySelectorAll('button[type=submit],input[type=submit]').length,
