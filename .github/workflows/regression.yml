@@ -1,0 +1,45 @@
+name: Regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['extension/**', 'tests/**', 'build.py', '.github/workflows/regression.yml']
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Safety and service worker
+        run: node --test tests/*.test.cjs
+      - name: Package the release files
+        run: |
+          python3 build.py
+          python3 tests/build_dom.py out/dom
+      - name: Set up Chrome for Testing
+        run: |
+          python3 -m pip install --quiet playwright==1.56.0 pillow
+          url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json | jq -r '.channels.Stable.downloads.chrome[] | select(.platform=="linux64") | .url')
+          [[ "$url" == https://storage.googleapis.com/chrome-for-testing-public/* ]]
+          curl -fsSL --retry 2 "$url" -o "$RUNNER_TEMP/chrome.zip"
+          unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"
+          echo "CFT=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq xdotool tesseract-ocr fonts-noto-cjk >/dev/null
+      - name: Chrome with disposable profile
+        run: xvfb-run -a -s "-screen 0 1440x1050x24" python3 -u tests/browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qingxu-regression
+          path: |
+            Qingxu-*.zip
+            out/results.json
+          retention-days: 14

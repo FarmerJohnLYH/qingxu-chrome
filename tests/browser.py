@@ -1,0 +1,92 @@
+"""Chrome for Testing only. No account sync, existing profile or user data."""
+import os, pathlib, tempfile, zipfile, json, subprocess, csv, io, time, sys
+from playwright.sync_api import sync_playwright
+from PIL import ImageGrab
+
+root = pathlib.Path(__file__).resolve().parents[1]
+results = {}
+def record(key, value):
+    results[key] = value
+    (root/'out/results.json').write_text(json.dumps(results, ensure_ascii=False, indent=2))
+    print('QA', key, json.dumps(value, ensure_ascii=False))
+
+def add_demo(manager, origin, name, sample):
+    manager.bring_to_front()
+    manager.goto("chrome://password-manager/passwords")
+    manager.wait_for_timeout(500)
+    manager.locator('#addPasswordButton, #addButton').filter(visible=True).first.click(timeout=4000)
+    manager.wait_for_timeout(350)
+    dialog = manager.locator('add-password-dialog')
+    fields = dialog.locator('input:visible')
+    print('Field types',fields.evaluate_all('(els)=>els.map(e=>e.type)'))
+    assert fields.count() == 3
+    for i, item in enumerate((origin, name, sample)):
+        fields.nth(i).fill(item)
+    manager.wait_for_timeout(500)
+    dialog.get_by_role('button',name='Save',exact=True).click(timeout=3500)
+    dialog.wait_for(state='hidden',timeout=3500)
+    manager.wait_for_timeout(500)
+
+def grant(popup, origin):
+    popup.bring_to_front()
+    popup.evaluate("""o=>{window.grant=null;
+      chrome.permissions.request({origins:[o+'/*']}).then(x=>window.grant=x,()=>window.grant=false)}""",origin)
+    popup.wait_for_timeout(750)
+    if popup.evaluate("window.grant") is None:
+        # Only the extension page and its native consent sheet are foreground here.
+        im = ImageGrab.grab()
+        buf = io.BytesIO()
+        im.save(buf,format='PNG')
+        data = subprocess.check_output(['tesseract','stdin','stdout','--psm','11','tsv'],input=buf.getvalue()).decode()
+        words = [w for w in csv.DictReader(io.StringIO(data), delimiter='\t') if w['text'].strip()]
+        print('Consent dialog', [w['text'] for w in words if w['text'].isascii()][:39])
+        matches = [w for w in words if w['text'].lower() == 'allow']
+        if len(matches) == 1:
+            w = matches[0]
+            pos = [str(int(w[k])+int(w[d])//2) for k,d in [('left','width'), ('top','height')]]
+            subprocess.run(['xdotool','mousemove',*pos,'click','1'],check=True)
+        else:
+            subprocess.run(['xdotool','key','Escape'],check=True)
+        popup.wait_for_timeout(450)
+    return popup.evaluate("window.grant===true")
+
+def main(ctx):
+    ctx.set_default_timeout(5000)
+    worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker",timeout=15000)
+    record('browser',ctx.browser.version)
+    dom=ctx.pages[0]
+    dom.goto((root/'out/dom/dom.html').as_uri())
+    dom.locator('#run').click()
+    dom.wait_for_function("document.querySelector('#summary').textContent.startsWith('完成')",timeout=30000)
+    record('matrix',dom.locator('#summary').inner_text())
+    record('failures',dom.locator('#results li.bad').all_text_contents())
+    results['cases']=dom.locator('#results li').all_text_contents()
+    # Keep one tab open.
+    popup = ctx.new_page()
+    popup.goto(worker.url.replace('worker.js','popup.html'))
+    record('no-grants',popup.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"))
+    origin = 'https://session.example.test'
+    record('grant',grant(popup,origin))
+    manager = ctx.new_page()
+    try:
+        add_demo(manager, origin, 'sample', 'SyntheticOnly_4QA!')
+        record('saved',True)
+    except Exception as e:
+        print('Manager controls',manager.locator('cr-button:visible, button:visible, input:visible').evaluate_all('(els)=>els.map(e=>[e.id,e.type])').__str__()[:700])
+        print('Manager error',type(e).__name__,e.__traceback__.tb_next.tb_lineno)
+        record('saved',False)
+    manager.close()
+    assert not results['failures'] and results['saved'] and results['grant'] and results['no-grants']
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
+        ext=pathlib.Path(d)/'release'
+        with zipfile.ZipFile(root/('Qingxu-'+json.loads((root/'extension/manifest.json').read_text())['version']+'.zip')) as z: z.extractall(ext)
+        ctx=pw.chromium.launch_persistent_context(str(pathlib.Path(d)/'profile'),
+            executable_path=os.environ['CFT'],headless=False,no_viewport=True,
+            args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}',
+                  '--lang=en-US','--window-size=1320,970','--window-position=0,0'])
+        try:
+            main(ctx)
+        finally:
+            ctx.close()
