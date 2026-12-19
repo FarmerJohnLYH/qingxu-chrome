@@ -39,7 +39,7 @@ def grant(popup, origin):
         im.save(buf,format='PNG')
         data = subprocess.check_output(['tesseract','stdin','stdout','--psm','11','tsv'],input=buf.getvalue()).decode()
         words = [w for w in csv.DictReader(io.StringIO(data), delimiter='\t',quoting=csv.QUOTE_NONE) if w['text'].strip()]
-        
+
         matches = [w for w in words if w['text'].lower() == 'allow']
         if len(matches) == 1:
             w = matches[0]
@@ -52,7 +52,15 @@ def grant(popup, origin):
 
 def main(ctx):
     ctx.set_default_timeout(5000)
-    worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker",timeout=15000)
+    if ctx.service_workers:
+        popup_url=ctx.service_workers[0].url.replace('worker.js','popup.html')
+    else:
+        registry=ctx.new_page()
+        registry.goto('chrome://extensions/')
+        item=registry.locator('extensions-item').filter(has_text='轻续').first
+        ext_id=item.get_attribute('id',timeout=15000)
+        popup_url=f'chrome-extension://{ext_id}/popup.html'
+        registry.close()
     record('browser',ctx.browser.version)
     dom=ctx.pages[0]
     dom.goto((root/'out/dom/dom.html').as_uri())
@@ -62,28 +70,34 @@ def main(ctx):
     record('matrix',dom.locator('#summary').inner_text())
     record('failures',dom.locator('#results li.bad').all_text_contents())
     results['cases']=dom.locator('#results li').all_text_contents()
-    import popup_e2e
-    record('popup', popup_e2e.run(ctx,root/'out/preview'))
+    public = os.environ.get("SUITE")=="public"
+    if not public:
+        import popup_e2e
+        record('popup',popup_e2e.run(ctx,root/'out/preview'))
     # Keep one tab open.
     popup = ctx.new_page()
-    popup.goto(worker.url.replace('worker.js','popup.html'))
+    popup.goto(popup_url)
     popup.bring_to_front()
     record('no-grants',popup.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"))
     from sites import test_site, SITES
     from session_e2e import run
-    def enable(page, origin, login=True, renew=True):
+    import danger_e2e
+    trials = SITES[2:] if public else SITES[:2]
+    def enable(page, origin, login=True, renew=True, delay=3):
         if not popup.evaluate("o=>chrome.permissions.contains({origins:[o+'/*']})",origin):
             if not grant(popup,origin):
                 return False
         page.bring_to_front()
-        return popup.evaluate("""async ([origin,login,renew])=>{
+        return popup.evaluate("""async ([origin,login,renew,delay])=>{
            const [t]=await chrome.tabs.query({currentWindow:true,active:true});
-           const reply=await chrome.runtime.sendMessage({op:'set',origin,tabId:t.id,login,renew});
+           const reply=await chrome.runtime.sendMessage({op:'set',origin,tabId:t.id,login,renew,delay});
            return reply?.ok===true;
-        }""",[origin,login,renew])
+        }""",[origin,login,renew,delay])
     manager = ctx.new_page()
     ready=[]
-    for demo in SITES:
+    if not public:
+        add_demo(manager, danger_e2e.ORIGIN, 'test_user', 'Synthetic-Example-3!')
+    for demo in trials:
         try:
             add_demo(manager, demo[1], demo[3], demo[4])
             ready.append(demo)
@@ -93,11 +107,16 @@ def main(ctx):
             break
     record('saved',len(ready))
     manager.close()
-    record('session',run(ctx,popup,enable))
+    if not public:
+        record('session',run(ctx,popup,enable))
+        record('risk',danger_e2e.run(ctx,popup,enable))
     for demo in ready:
         record(demo[0],test_site(ctx,demo,enable))
-    assert not results['failures'] and results['no-grants'] and all(results['session'].values()) and all(results['popup'].values())
-    assert len(ready)==len(SITES) and all(results[d[0]]['success'] for d in ready)
+    assert not results['failures'] and results['no-grants']
+    if not public:
+        assert all(results['session'].values()) and all(results['popup'].values()) and all(results['risk'].values())
+        assert all(results[d[0]].get('no_repeat') for d in ready)
+    assert len(ready)==len(trials) and all(results[d[0]]['success'] for d in ready)
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
@@ -105,6 +124,7 @@ if __name__ == '__main__':
         with zipfile.ZipFile(root/('Qingxu-'+json.loads((root/'extension/manifest.json').read_text())['version']+'.zip')) as z: z.extractall(ext)
         ctx=pw.chromium.launch_persistent_context(str(pathlib.Path(d)/'profile'),
             executable_path=os.environ['CFT'],headless=False,no_viewport=True,
+            ignore_default_args=['--disable-extensions'],
             args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}',
                   '--lang=en-US','--window-size=1320,970','--window-position=0,0'])
         try:

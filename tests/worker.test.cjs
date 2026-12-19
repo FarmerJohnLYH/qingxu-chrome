@@ -222,7 +222,7 @@ test('only popup may add a site, only after grant and with a matching active tab
   assert.equal((await f.send(SET,pop)).ok,false);
   f.tabs.get(1).url = SITE+'/login?arbitrary=1';
   assert.equal((await f.send(SET,pop)).ok,true);
-  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{[SITE]:{login:true,renew:false}}});
+  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{[SITE]:{login:true,renew:false,delay:3}}});
   assert.equal((await f.send({op:'list'},pop)).rows.length,1);
   assert.equal((await f.send({op:'list'},page)).ok,false);
 });
@@ -433,7 +433,7 @@ test('pausing survives worker suspension; a new browser session restores only se
   restartWorker(f,clock);
   f.chrome.runtime.onStartup.emit();
   const next=f.sender();
-  assert.deepEqual(await f.send(STATUS,next), {ok:true,...enabled,paused:false});
+  assert.deepEqual(await f.send(STATUS,next), {ok:true,...enabled,delay:3,paused:false});
   assert.equal((await f.send(CLAIM,next)).ok, true);
 });
 
@@ -451,7 +451,7 @@ test('permission removal event purges settings, session guard and registration f
   f.origins.delete(SITE+'/*');
   f.chrome.permissions.onRemoved.emit({origins:[SITE+'/*']});
   const result=await f.send({op:'list'},pop);
-  assert.deepEqual(result.rows,[{origin:OTHER,...enabled,paused:false}]);
+  assert.deepEqual(result.rows,[{origin:OTHER,...enabled,delay:3,paused:false}]);
   assert.deepEqual(script.matches,[OTHER+'/*']);
   assert.equal(JSON.stringify(await f.chrome.storage.session.get()).includes(SITE),false);
   assert.equal((await f.send(CLAIM,f.sender(OTHER,3))).ok,false);
@@ -491,8 +491,8 @@ test('the worker stores no page path, query string, hash or extra message fields
   const stored=await Promise.all([f.chrome.storage.local.get(),f.chrome.storage.session.get(),
     f.send({op:'list'},pop),f.send(STATUS,s)]);
   assert.doesNotMatch(JSON.stringify(stored),/-marker/);
-  assert.deepEqual(stored[0],{sites:{[SITE]:{login:true,renew:false}}});
-  assert.deepEqual(stored[3],{ok:true,login:true,renew:false,paused:true});
+  assert.deepEqual(stored[0],{sites:{[SITE]:{login:true,renew:false,delay:3}}});
+  assert.deepEqual(stored[3],{ok:true,login:true,renew:false,delay:3,paused:true});
 });
 
 test('storage failure cannot authorize an action or block future requests', async () => {
@@ -524,5 +524,33 @@ test('inactive Chrome document lifecycle cannot authorize login or renewal', asy
       const result=await f.send(action,{...s,documentLifecycle});
       assert.equal(result.ok,false,documentLifecycle+' '+action.kind);
     }
+  }
+});
+
+test('delay accepts every integer from 0 to 10 and survives restart per origin', async () => {
+  const alt = SITE + ':8443';
+  const f = fixture({sites:{[SITE]:enabled,[alt]:{...enabled,delay:8}}});
+  const a = f.sender(SITE,1), b = f.sender(alt,2);
+  for (let delay = 0; delay <= 10; delay++) {
+    assert.equal((await f.send({...SET,delay},pop)).ok,true);
+    assert.equal((await f.chrome.storage.local.get('sites')).sites[SITE].delay,delay);
+    restartWorker(f);
+    assert.equal((await f.send(STATUS,a)).delay,delay);
+    assert.equal((await f.send(STATUS,b)).delay,8);
+    const {rows} = await f.send({op:'list'},pop);
+    assert.equal(rows.find(r => r.origin === SITE).delay,delay);
+    assert.equal(rows.find(r => r.origin === alt).delay,8);
+  }
+});
+
+test('legacy and malformed delays use 3 seconds when loaded or saved', async () => {
+  for (const delay of [undefined,null,false,true,'','0','1',[],{},-1,11,0.5,NaN,Infinity]) {
+    const setting = delay === undefined ? {} : {delay};
+    const f = fixture({sites:{[SITE]:{...enabled,...setting}}});
+    const page = f.sender();
+    assert.equal((await f.send(STATUS,page)).delay,3);
+    assert.equal((await f.send({op:'list'},pop)).rows[0].delay,3);
+    assert.equal((await f.send({...SET,...setting},pop)).ok,true);
+    assert.equal((await f.chrome.storage.local.get('sites')).sites[SITE].delay,3);
   }
 });

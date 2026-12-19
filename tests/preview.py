@@ -13,14 +13,16 @@ dark=css[css.index('@media(prefers-color-scheme:dark)'):css.index('*{box-sizing'
 script=(ext/'popup.js').read_text()
 for name,state in [('first',0),('active',1),('sites',2),('privacy',3),('dark',4),('paused',5),('blocked',6)]:
     mock="""const originTest = 'https://portal.example.com';
-const data = $STATE ? [{origin:originTest,login:true,renew:true,paused:$STATE===5},
+const data = $STATE ? [{origin:originTest,login:true,renew:true,paused:$STATE===5,delay:$STATE===5?6:undefined},
   {origin:'https://docs.example.org',login:false,renew:true},
-  {origin:'https://work.example.net',login:true,renew:false}] : [];
+  {origin:'https://work.example.net',login:true,renew:false,delay:7}] : [];
 const chrome={
  tabs:{query:async()=>[{id:1,url:$STATE===6?'about:blank':originTest}]},
  permissions:{request:async()=>true},
  runtime:{sendMessage:async m=>{
   let idx=data.findIndex(x=>x.origin===m.origin);
+  if (m.op==='set' && (!Number.isInteger(m.delay) || m.delay<0 || m.delay>10))
+    return {ok:false};
   if (m.op==='set' && (m.login||m.renew)) {
    if(idx<0)data.push(m);
    else Object.assign(data[idx],m);

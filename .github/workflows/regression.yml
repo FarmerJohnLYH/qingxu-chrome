@@ -8,6 +8,12 @@ permissions:
   contents: read
 jobs:
   chrome:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [offline, public]
+    env:
+      SUITE: ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -39,7 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: qingxu-regression
+          name: qingxu-${{ matrix.suite }}
           path: |
             Qingxu-*.zip
             out/results.json

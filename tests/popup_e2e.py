@@ -39,6 +39,18 @@ def run(context, preview_dir):
             and frame.locator("#state").get_attribute("data-mode") == mode
             and frame.locator("#login").get_attribute("aria-checked") == str(login).lower()
             and frame.locator("#renew").get_attribute("aria-checked") == str(renew).lower()
+            and frame.locator("#delay").is_visible() == login
+            and frame.locator("#delay").is_enabled() == login
+            and frame.locator("#error").is_hidden()
+        )
+
+    def delay_is(frame, seconds):
+        slider = frame.get_by_role("slider", name="提交延迟", exact=True)
+        return (
+            slider.is_visible() and slider.is_enabled()
+            and slider.evaluate("el => el.valueAsNumber") == seconds
+            and slider.get_attribute("aria-valuetext").startswith(f"{seconds} 秒")
+            and frame.locator("#delayAmount").inner_text() == f"{seconds} 秒"
             and frame.locator("#error").is_hidden()
         )
 
@@ -59,7 +71,7 @@ def run(context, preview_dir):
         frame.locator("#sites").click()
         return (
             frame.locator("#list .item strong").all_text_contents() == ["portal.example.com"]
-            and frame.locator("#list .item small").all_text_contents() == ["自动登录"]
+            and frame.locator("#list .item small").all_text_contents() == ["自动登录 · 延迟 3 秒"]
         )
 
     def independent_switches():
@@ -112,14 +124,77 @@ def run(context, preview_dir):
 
     def resume():
         frame = load("paused")
-        if not settings(frame, "paused", True, True):
+        if not settings(frame, "paused", True, True) or not delay_is(frame, 6):
             return False
         frame.locator("#sites").click()
         if frame.locator("#list .item small").first.inner_text() != "本次会话已暂停":
             return False
         frame.locator("#home").click()
         frame.get_by_role("button", name="恢复自动操作").click()
-        return settings(frame, "on", True, True) and frame.locator("#resume").is_hidden()
+        return (settings(frame, "on", True, True) and frame.locator("#resume").is_hidden()
+                and delay_is(frame, 6))
+
+    def delay_default():
+        # The active preview has an older site record without the delay field.
+        if not delay_is(load("active"), 3):
+            return False
+        frame = load("first")
+        frame.locator("#login").click()
+        slider = frame.locator("#delay")
+        return (delay_is(frame, 3)
+                and [slider.get_attribute(k) for k in ("min", "max", "step")] == ["0", "10", "1"])
+
+    def delay_zero():
+        frame = load("active")
+        slider = frame.locator("#delay")
+        slider.press("Home")
+        slider.press("ArrowLeft")
+        if not delay_is(frame, 0) or "通过安全检查后立即提交" not in frame.locator("#delayHint").inner_text():
+            return False
+        frame.locator("#sites").click()
+        descriptions = frame.locator("#list .item small").all_text_contents()
+        return descriptions == [
+            "自动登录 · 延迟 0 秒 · 会话保活", "会话保活", "自动登录 · 延迟 7 秒"
+        ]
+
+    def delay_keyboard():
+        frame = load("active")
+        frame.locator("#delay").focus()
+        page.keyboard.press("End")
+        page.keyboard.press("ArrowRight")
+        if not delay_is(frame, 10):
+            return False
+        for _ in range(3):
+            page.keyboard.press("ArrowLeft")
+        if not delay_is(frame, 7):
+            return False
+        page.keyboard.press("ArrowRight")
+        return delay_is(frame, 8)
+
+    def delay_survives_switches():
+        frame = load("active")
+        frame.locator("#delay").press("Home")
+        frame.locator("#renew").click()
+        if not settings(frame, "on", True, False) or not delay_is(frame, 0):
+            return False
+        frame.locator("#renew").click()
+        frame.locator("#login").click()
+        if not settings(frame, "on", False, True):
+            return False
+        frame.locator("#login").click()
+        return settings(frame, "on", True, True) and delay_is(frame, 0)
+
+    def delay_reset_on_removal():
+        frame = load("first")
+        frame.locator("#login").click()
+        frame.locator("#delay").press("End")
+        if not delay_is(frame, 10):
+            return False
+        frame.locator("#login").click()
+        if not settings(frame, "off", False, False):
+            return False
+        frame.locator("#login").click()
+        return settings(frame, "on", True, False) and delay_is(frame, 3)
 
     def unavailable():
         frame = load("blocked")
@@ -155,6 +230,11 @@ def run(context, preview_dir):
             return False
         frame.locator("#login").focus()
         page.keyboard.press("Tab")
+        if not frame.locator("#delay").evaluate("""slider =>
+            slider.matches(':focus-visible') && getComputedStyle(slider).outlineStyle !== 'none'
+        """):
+            return False
+        page.keyboard.press("Tab")
         if not frame.locator("#renew").evaluate("button => button === document.activeElement"):
             return False
         page.keyboard.press("Enter")
@@ -180,7 +260,7 @@ def run(context, preview_dir):
                     .reduce((total, channel) => total + Number(channel), 0);
                 const background = sum(style.backgroundColor);
                 const foreground = sum(style.color);
-                const controls = Array.from(document.querySelectorAll('button'))
+                const controls = Array.from(document.querySelectorAll('button, input[type=range], #delayHint'))
                     .filter(b => b.getClientRects().length > 0);
                 return innerWidth === 364 && innerHeight === 592
                     && body.getBoundingClientRect().width === 364
@@ -205,6 +285,11 @@ def run(context, preview_dir):
         "popup_remove_other_site": remove_other,
         "popup_remove_current_site": remove_current,
         "popup_resume_preserves_settings": resume,
+        "popup_delay_default_and_migration": delay_default,
+        "popup_delay_zero_is_site_specific": delay_zero,
+        "popup_delay_keyboard_limits_and_steps": delay_keyboard,
+        "popup_delay_survives_switches": delay_survives_switches,
+        "popup_delay_reset_on_removal": delay_reset_on_removal,
         "popup_unavailable_disabled": unavailable,
         "popup_privacy_and_back": privacy,
         "popup_keyboard_focus_space_enter": keyboard,

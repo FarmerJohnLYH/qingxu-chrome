@@ -55,7 +55,8 @@ def test_site(ctx, demo, enable):
         # Activate only the login switch. Reload to include document-start signals.
         result['status']='activation'
         page.bring_to_front()
-        if not enable(page,origin,login=True,renew=False):
+        result['delay']=0 if label=='local-required' else 3
+        if not enable(page,origin,login=True,renew=False,delay=result['delay']):
             return result
         if not result['posts']:
             start=time.monotonic()
@@ -65,9 +66,10 @@ def test_site(ctx, demo, enable):
         if not result['posts']:
             result['before']=probe(page)
             # One keyboard focus move, without clicking login or selecting a password.
+            result['tab_ms']=int(1000*(time.monotonic()-start))
             page.keyboard.press("Tab")
             result['interaction']='Tab'
-            page.wait_for_timeout(3400)
+            page.wait_for_timeout(4900)
         if not result['posts']:
             result['after']=probe(page)
             result['form']=page.evaluate("""() => {

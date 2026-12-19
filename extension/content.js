@@ -18,6 +18,54 @@
     try { return unsafeFlow.test(href) || unsafeFlow.test(decodeURIComponent(href)); }
     catch { return true; }
   }
+  // Positive destination check as well as vetoes. Unknown POST routes stay manual.
+  const loginRoute = /\/(?:log[-_]?in|log[-_]?on|sign[-_]?in|authenticate|auth|sessions?|j_(?:spring_)?security_check|登录|登錄|登入)(?:\.(?:php|asp|aspx|jsp|do|action|html?))?\/?$/i;
+  const risky = /pay(?:ment)?|transfer|transaction|purchase|checkout|invoice|withdraw|refund|billing|charge|order|recipient|beneficiary|delet|remove|erase|closeaccount|accountclose|deactivate|destroy|terminate|revoke|reauth|reauthorize|confirm|verify|verification|consent|approve|authorize|grantaccess|bindaccount|createaccount|createanaccount|accountcreate|register|signup|changepass|resetpass|newpass|securitysettings|settingssecurity|支付|转账|轉帳|轉賬|交易|付款|收款|扣款|汇款|匯款|下单|訂單|订单|购买|購買|提现|提現|刪除|删除|注销|註銷|销户|銷戶|关闭账户|關閉帳戶|授权|授權|审批|審批|绑定|綁定|注册|註冊|修改密|重设密|重設密|重置密|验证身份|驗證身分|二次验证|再认证|重新验证/i;
+  const suspicious = label => risky.test(label.normalize('NFKC').replace(/[\s\p{P}\p{Cf}]/gu,''));
+  const reserved = /^(?:op|operation|cmd|command|action|intent|task|do|method|mode|scope|amount|price|currency|address|recipient|permissions?|target|event|flow)$/i;
+  function permittedRoute(u, target) {
+    try {
+      const path = decodeURIComponent(u.pathname);
+      if (unsafe(u.href) || outURL.test(u.href) || /%[a-f\d]{2}/i.test(path)
+          || suspicious(path) || suspicious(decodeURIComponent(u.hash))) return false;
+      if (target && !loginRoute.test(path)) return false;
+      for (const [k,v] of u.searchParams) {
+        if (reserved.test(k.replace(/[^a-z]/gi,'')) || suspicious(k) || suspicious(v) || /%[a-f\d]{2}/i.test(k+v)) return false;
+      }
+      return true;
+    } catch { return false; }
+  }
+  // Restrict attention to metadata and headings. Never inspect field contents.
+  const heading = 'h1,h2,h3,h4,h5,h6,legend,[role="heading"]';
+  function riskyHeading(node) {
+    if (!node) return false;
+    if (node.matches('input,textarea,select,[contenteditable]') ||
+        node.querySelector('input,textarea,select,[contenteditable]')) return true;
+    return suspicious(node.innerText || '');
+  }
+  function unsafeMetadata(node) {
+    if (!node) return false;
+    if (['id','name','aria-label','title'].some(k => suspicious(attr(node,k)))) return true;
+    return attr(node,'aria-labelledby').split(/\s+/).filter(Boolean)
+      .some(id => riskyHeading(document.getElementById(id)));
+  }
+  function loginOnly(form,controls,button) {
+    const dialog = form.closest(dialogSelector);
+    if (unsafeMetadata(form) || unsafeMetadata(button) || unsafeMetadata(dialog)
+        || suspicious(document.title) || many('h1').some(riskyHeading)
+        || [...Element.prototype.querySelectorAll.call(dialog || form, heading)].some(riskyHeading)) return false;
+    if (Element.prototype.querySelector.call(form, '[contenteditable],object,embed,iframe,[formaction],input[type=image]')) return false;
+    const formControls = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype,'elements').get.call(form);
+    if ([...formControls].some(x=>x.localName!=='fieldset' && !controls.includes(x))) return false;
+    for (const el of controls) {
+      const name = attr(el,'name').replace(/[-_.\[\]]/g,'').toLowerCase();
+      if (reserved.test(name) || suspicious(name) || el.matches('[autocomplete*="cc-" i],[dirname]')) return false;
+      if (el.type==='hidden' && name && !/^(?:csrf(?:middleware)?token|csrf|xsrf(?:token)?|token|requestverificationtoken|authenticitytoken|nonce|return(?:to|url)?|redirect(?:uri|url|to)?|next|rememberme|utf8|execution|viewstate|eventvalidation|viewstategenerator)$/.test(name)) return false;
+      if (el.type==='checkbox' && !/^(?:remember(?:me|user|username|login)?|keepmesignedin|stayloggedin|staysignedin|persistent|persistlogin)$/.test(name)) return false;
+      if (el.type==='submit' && name && !/^(?:login|signin|logon|submit|submitbutton|btnlogin|loginbutton|commit)$/.test(name)) return false;
+    }
+    return true;
+  }
   const renewText = /^(?:延长会话|延长登录时间|延续会话|继续会话|会话续期|保持登录|保持登入|延長工作階段|繼續登入|extendsession|renewsession|stayloggedin|staysignedin|continuesession|keepmesignedin)$/;
   const warningText = /(?:会话|登录|登入|工作階段|session|signed?in).{0,38}(?:失效|到期|过期|超时|结束|終止|即將|逾時|expir(?:e|ing)|timeout|endsoon)|(?:即将|即將).{0,10}(?:退出登录|登出)|(?:signedout|loggedout)(?:in|soon)/i;
   const dialogSelector = 'dialog[open],[role="alertdialog"],[role="dialog"],[aria-modal="true"]';
@@ -54,7 +102,7 @@
   }
   function loginCandidate() {
     if (!policy?.login || attempted || manual || document.readyState === 'loading' ||
-        unsafe(location.href)) return;
+        !permittedRoute(new URL(location.href), false)) return;
     const passwords = many('input[type="password" i]');
     if (passwords.length !== 1 || !auto(passwords[0]) || document.querySelector(challenge)
       || document.querySelector('base[target],[role="alert"]:not(:empty)')) return;
@@ -66,20 +114,21 @@
     let url;
     try { url = new URL(attr(form,'action') || location.href, document.baseURI); } catch { return; }
     if (url.origin !== location.origin || url.protocol !== 'https:' || url.username || url.password
-        || unsafe(url.href) || outURL.test(url.href)) return;
+        || !permittedRoute(url, true)) return;
     const controls = many('input,button,textarea,select').filter(el => el.form === form);
+
     const users = controls.filter(el => el.localName === 'input' && ['text','email','tel'].includes(el.type));
     const submitters = controls.filter(el => el.type === 'submit');
     if (controls.some(el => el.hasAttribute('form')) || users.length !== 1 || !auto(users[0]) || submitters.length !== 1 ||
         controls.some(el => !['text','email','tel','password','hidden','checkbox','submit','button'].includes(el.type))
         || !Element.prototype.matches.call(form, ':valid')) return;
     const button = submitters[0];
-    if (!visible(button) || button.matches('[formaction],[formmethod],[formtarget],[formnovalidate],[formenctype],[popovertarget],[commandfor]')) return;
+    if (!loginOnly(form, controls, button) || !visible(button) || button.matches('[formaction],[formmethod],[formtarget],[formnovalidate],[formenctype],[popovertarget],[commandfor]')) return;
     // Only inspect the submit control's fixed label. No input data is extracted.
     const known = button.localName === 'button'
       ? loginText.test(normal(button.innerText))
       : button.matches('input[type="submit" i]:is([value="登录"],[value="登入"],[value="登陆"],[value="Log in" i],[value="Sign in" i],[value="Login" i])');
-    if (known) return {kind:'login', button, form, pass, user:users[0], action:url.href};
+    if (known) return {kind:'login', button, form, pass, user:users[0], action:url.href, page:location.href};
   }
   function renewalCandidate() {
     if (!policy?.renew) return;
@@ -107,7 +156,47 @@
     try { return await chrome.runtime.sendMessage(payload); } catch { return null; }
   }
   function same(a,b) {
-    return b && ['kind','button','pass','form','user','action','dialog'].every(k => a[k] === b[k]);
+    return b && ['kind','button','pass','form','user','action','page','dialog'].every(k => a[k] === b[k]);
+  }
+  let cancelWait;
+  function delayLogin(seconds) {
+    if (!seconds) return true;
+    return new Promise(resolve => {
+      const host = document.createElement('div');
+      const shadow = host.attachShadow({mode:'closed'});
+      host.style.cssText = 'all:initial;position:fixed;right:16px;bottom:16px;z-index:2147483647;display:block';
+      const bar = document.createElement('div'), label = document.createElement('span');
+      const cancel = document.createElement('button');
+      bar.style.cssText = 'display:flex;gap:16px;align-items:center;padding:10px 12px 10px 18px;background:#192231;color:white;box-shadow:0 5px 22px #0003;border-radius:16px;font:14px/1.4 system-ui,sans-serif';
+      cancel.type='button';
+      cancel.innerText='取消';
+      cancel.style.cssText='font:inherit;background:white;color:#0756bf;padding:7px 12px;border:0;border-radius:10px;cursor:pointer';
+      label.setAttribute('role','status');
+      bar.append(label,cancel);
+      shadow.append(bar);
+      let tick, done=false;
+      function finish(ok) {
+        if (done) return;
+        done=true;
+        clearTimeout(tick);
+        host.remove();
+        cancelWait=undefined;
+        resolve(ok);
+      }
+      cancelWait = () => finish(false);
+      cancel.addEventListener('click', () => { manual=true; epoch++; finish(false); });
+      document.documentElement.append(host);
+      const end = performance.now()+seconds*1000;
+      function show() {
+        if (!active() || stopped || manual || !host.isConnected || !visible(host)) { manual=true; finish(false); return; }
+        const remaining=end-performance.now();
+        if (remaining<=0) { finish(true); return; }
+        label.innerText='轻续 · '+Math.ceil(remaining/1000)+' 秒后登录';
+        tick=setTimeout(show, Math.min(remaining,1000));
+      }
+      label.innerText='轻续 · 准备登录';
+      show();
+    });
   }
   async function check() {
     timer = undefined;
@@ -117,7 +206,12 @@
     try {
       const a = candidate();
       if (!a) return;
-      await new Promise(resolve => setTimeout(resolve, a.kind === 'login' ? 550 : 900));
+      if (a.kind === 'login') {
+        const seconds = Number.isInteger(policy.delay) && policy.delay >= 0 && policy.delay <= 10 ? policy.delay : 3;
+        if (seconds && !await delayLogin(seconds)) return;
+      } else {
+        await new Promise(resolve => setTimeout(resolve,900));
+      }
       if (revision !== epoch || !same(a, candidate())) return;
       const result = await send({op:'claim', kind:a.kind});
       if (!result?.ok) {
@@ -144,7 +238,7 @@
   function schedule() {
     if (timer !== undefined || stopped || !active() || !policy || policy.paused ||
         (!policy.renew && (!policy.login || attempted || manual))) return;
-    timer = setTimeout(check, 180);
+    timer = setTimeout(check, policy.login ? 0 : 180);
   }
   // Brief local checks cover delayed autofill with no DOM mutation.
   function burst() {
@@ -161,6 +255,7 @@
     if (stopped) return;
     stopped = true;
     epoch++;
+    cancelWait?.();
     observer.disconnect();
     void send({op:'logout'});
   }
@@ -176,7 +271,9 @@
         signOut(); return;
       }
       if (t.closest(dialogSelector)) { epoch++; renewed.add(t.closest(dialogSelector)); }
-      if (b?.type === 'submit' && b.form && Element.prototype.querySelector.call(b.form,'input[type="password" i]')) manual = true;
+      if (b?.form && Element.prototype.querySelector.call(b.form,'input[type="password" i]')) {
+        manual = true; epoch++; cancelWait?.();
+      }
     }
     if (e.type === 'keydown' && t?.closest(dialogSelector)) {
       epoch++; renewed.add(t.closest(dialogSelector));
@@ -186,17 +283,17 @@
   function fieldChange(e) {
     const el = e.target;
     if (!policy?.login || stopped || !e.isTrusted || !(el instanceof HTMLInputElement) ||
-        !['password','text','email','tel'].includes(el.type) || !el.form ||
+        !['password','text','email','tel','checkbox'].includes(el.type) || !el.form ||
         !Element.prototype.querySelector.call(el.form,'input[type="password" i]')) return;
-    if (el.matches(':autofill')) filled.add(el);
-    else { manual = true; epoch++; }
+    if (el.type!=='checkbox' && el.matches(':autofill')) filled.add(el);
+    else { manual = true; epoch++; cancelWait?.(); }
     schedule();
   }
   function onSubmit(e) {
     if (!policy || stopped || !(e.target instanceof HTMLFormElement)) return;
     if (outURL.test(attr(e.target,'action'))) signOut();
     if (Element.prototype.querySelector.call(e.target,'input[type="password" i]')) {
-      manual = true; epoch++;
+      manual = true; epoch++; cancelWait?.();
     }
   }
   function wake() {
@@ -206,6 +303,7 @@
   }
   async function refresh() {
     const rev = ++epoch;
+    cancelWait?.();
     observer.disconnect();
     policy = null;
     const current = await send({op:'status'});
@@ -219,6 +317,7 @@
   }
   function stop() {
     stopped = true; policy = null; epoch++;
+    cancelWait?.();
     observer.disconnect();
     clearTimeout(timer); clearInterval(heartbeat);
     listeners.abort();
@@ -235,6 +334,13 @@
   for (const name of ['change','input']) listen(name, fieldChange);
   for (const name of ['focus','pageshow','DOMContentLoaded','visibilitychange','hashchange','popstate']) listen(name, wake);
   listen('submit',onSubmit);
-  listen('pagehide',() => { epoch++; });
+  function deactivate(e) {
+    if (e.type==='blur' && e.target!==window) return;
+    if (e.type==='visibilitychange' && !document.hidden) return;
+    lastUse = -Infinity;
+    if (policy) epoch++;
+    cancelWait?.();
+  }
+  for (const name of ['pagehide','blur','visibilitychange']) listen(name,deactivate);
   void refresh();
 })();

@@ -13,7 +13,13 @@ function serial(work) {
 const locked = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
 const denied = () => ({ok: false});
 const getSites = async () => (await chrome.storage.local.get('sites')).sites ?? {};
-const flags = s => ({login: s?.login === true, renew: s?.renew === true});
+// Accept only explicit integer seconds. Legacy sites and malformed settings
+// retain the default grace period instead of coercing null or '' to zero.
+const flags = s => ({
+  login: s?.login === true,
+  renew: s?.renew === true,
+  delay: Number.isInteger(s?.delay) && s.delay >= 0 && s.delay <= 10 ? s.delay : 3
+});
 const key = origin => 'guard.' + origin;
 const pattern = origin => 'https://' + new URL(origin).hostname + '/*';
 const permitted = origin => chrome.permissions.contains({origins: [pattern(origin)]});

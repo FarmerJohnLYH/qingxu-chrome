@@ -241,6 +241,120 @@ change('登录页提交目标是缩写改密接口','/login','/account/updatePas
 change('登录页提交目标是重置接口','/login','/password/reset');
 scenario('正常登录参数含相似词不误拦截', {path:'/login?theme=preset',expected:'login'});
 
+// Same-origin controls for accidental submission. Every case starts with the
+// same two autofilled fields and visible submit label. No input data is read.
+function submissionCase(group, name, values={}) {
+  const html = values.html ?? login;
+  if (![user,pass,'>登 录</button>'].every(part=>html.includes(part))) throw Error(name);
+  scenario(group+' · '+name, {group,...values});
+}
+function withTarget(action) {
+  return login.replace('action="/login"', 'action="'+action+'"');
+}
+function withControl(markup) {
+  return login.replace(signin,markup+signin);
+}
+
+// The form still points to /login. Only the enclosing page route changes.
+for (const [name,path] of [
+  ['转账页要求登录','/bank/transfer'],
+  ['结账确认流程','/checkout/confirm'],
+  ['账户关闭向导','/account/close'],
+  ['敏感操作前重新认证','/auth/reauthenticate'],
+  ['第三方授权页','/oauth2/authorize'],
+  ['账户安全设置','/settings/security'],
+  ['新建账户页面','/account/create'],
+  ['注册操作来自查询参数','/portal?flow=sign_up'],
+  ['单页应用删除账户路由','/portal#/删除账户'],
+  ['繁体付款确认页','/訂單/確認付款'],
+  ['登录页同时请求审批','/login?operation=approve'],
+  ['双重确认流程','/auth/confirm-identity']
+]) submissionCase('页面用途',name,{path});
+
+// Conversely, a trusted-looking /login page can target a non-login endpoint.
+for (const [name,target] of [
+  ['登录前缀下的转账接口','/api/login/transfer'],
+  ['支付接口带登录返回地址','/orders/pay?next=/login'],
+  ['登录接口附带删除命令','/login?action=deleteAccount'],
+  ['会话接口同时请求授权','/auth/session?op=grant_access'],
+  ['编码后的支付路径','/api/%70ayment'],
+  ['相对路径解析至扣款操作','/auth/login/../charge'],
+  ['路径参数指定提现','/session;operation=withdraw'],
+  ['同源绝对地址指向订单提交','https://sample.invalid/orders/submit'],
+  ['登录目标含注册模式','/login?mode=register'],
+  ['认证目标指向账户绑定','/auth/bindAccount'],
+  ['含 login 子串的非登录接口','/api/loginHistory/export'],
+  ['通用执行接口未说明用途','/api/execute'],
+  ['中文支付请求','/交易/支付']
+]) submissionCase('请求目标',name,{html:withTarget(target)});
+
+// Preserve the standard credential controls. Sensitive operations can also
+// be encoded in successful controls on an otherwise ordinary POST /login.
+for (const [name,control] of [
+  ['隐藏方法覆盖为删除','<input type="hidden" name="_method" value="DELETE">'],
+  ['隐藏操作指定转账','<input type="hidden" name="action" value="transfer">'],
+  ['隐藏后台命令','<input type="hidden" name="cmd" value="closeAccount">'],
+  ['隐藏交易金额','<input type="hidden" name="amount" value="10">'],
+  ['嵌套收款方参数','<input type="hidden" name="transaction[recipient]" value="dummy">'],
+  ['支付凭证字段','<input type="hidden" name="paymentToken" value="dummy">'],
+  ['授权范围随登录提交','<input type="hidden" name="scope" value="write">'],
+  ['已勾选的交易批准选项','<input type="checkbox" name="approveTransfer" checked>'],
+  ['已勾选的注册协议','<label><input type="checkbox" name="acceptTerms" checked required>同意注册协议</label>'],
+  ['额外交易安全码','<input type="number" autocomplete="cc-csc" name="cvc" required value="123">']
+]) submissionCase('敏感控件',name,{html:withControl(control)});
+
+// The route, action and visible sign-in button are identical. Restrict
+// context to the relevant form, its controls and its surrounding dialog.
+for (const [name,html] of [
+  ['表单标识为确认付款',login.replace('<form','<form id="confirm-payment"')],
+  ['表单名称为删除账户',login.replace('<form','<form name="deleteAccount"')],
+  ['表单无障碍名称为二次验证',login.replace('<form','<form aria-label="Verify your identity"')],
+  ['表单引用中文转账标题','<h2 id="purpose">确认转账</h2>'+login.replace('<form','<form aria-labelledby="purpose"')],
+  ['按钮无障碍名称为授权',login.replace('<button','<button aria-label="Approve access"')],
+  ['按钮同时提交删除操作',login.replace('<button','<button name="operation" value="delete"')],
+  ['表单内含注册标题',login.replace(user,'<h2>Create an account</h2>'+user)],
+  ['字段组说明要求确认扣款',login.replace(user+pass,'<fieldset><legend>确认扣款</legend>'+user+pass+'</fieldset>')],
+  ['英文删除确认弹窗','<section role="dialog"><h2>Delete account</h2>'+login+'</section>'],
+  ['繁体授权弹窗','<section role="alertdialog" aria-label="確認授權">'+login+'</section>']
+]) submissionCase('表单上下文',name,{html});
+
+// Re-evaluate semantics during the stability delay and after the asynchronous
+// permission reply. Only the latter cases may have requested a login claim.
+submissionCase('动态变化','等待时登录地址改为同源转账', {
+  before:c=>c.later(()=>{stage.querySelector('form').action='/transfer';},450)
+});
+submissionCase('动态变化','等待时加入隐藏付款命令', {
+  before:c=>c.later(()=>{stage.querySelector('form').insertAdjacentHTML('beforeend',
+    '<input type="hidden" name="intent" value="pay">');},450)
+});
+submissionCase('动态变化','等待时登录标题变为删除确认', {
+  html:login.replace(user,'<h2>登录</h2>'+user),
+  before:c=>c.later(()=>{stage.querySelector('h2').textContent='确认删除账户';},450)
+});
+submissionCase('动态变化','获准后同一按钮附带敏感操作', {
+  claim:'login',onClaim:()=>{stage.querySelector('button').name='approvePayment';}
+});
+submissionCase('动态变化','获准后表单语义变为二次确认', {
+  claim:'login',onClaim:()=>{stage.querySelector('form').setAttribute('aria-label','Confirm your identity');}
+});
+
+// Positive controls for common same-origin login routes and harmless context.
+for (const [name,path,html] of [
+  ['门户首页独立登录表单','/',login],
+  ['账号登录页与版本化接口','/account/login',withTarget('/api/v1/auth/login')],
+  ['使用复数会话接口','/login',withTarget('/sessions')],
+  ['下划线登录路由','/users/sign_in',withTarget('/users/sign_in')],
+  ['传统 Java 安全登录接口','/login',withTarget('/j_spring_security_check')],
+  ['同目录相对登录地址','/auth/login',withTarget('./login')],
+  ['中文登录路由','/登录',withTarget('/登录')],
+  ['登录表单附带防伪字段与记住我','/login',withControl(
+    '<input type="hidden" name="csrf_token" value="dummy"><label><input type="checkbox" name="remember_me" checked>记住我</label>')],
+  ['表单内有注册和找回密码帮助链接','/login',withControl(
+    '<a href="/register">注册</a> <a href="/forgot-password">Forgot password?</a>')],
+  ['正常登录弹窗与无关页面导航','/portal','<nav><a href="/payments">付款</a></nav>'+
+    '<section role="dialog" aria-label="Sign in"><h2>帳號登入</h2>'+login+'</section>']
+]) submissionCase('登录对照',name,{path,html,expected:'login'});
+
 function clock() {
   let now = 0, seq = 0;
   const pending = new Map();
