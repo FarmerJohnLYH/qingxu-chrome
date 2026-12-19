@@ -1,6 +1,7 @@
 # 轻续 1.1.0
 
 [![回归测试](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)
+[![Windows 和 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml)
 
 > 早期测试包 1.0.0 与 1.0.1 可能把同源的非登录请求当作登录提交。请先停用旧版，再换用此修复版。仅对你信任、允许自动登录的普通登录页启用。涉及支付、删除、签批或管理员操作的域名请保留手动登录。
 
@@ -11,6 +12,13 @@ Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 J
 ![轻续的实际设置界面，示例网站开启了自动登录、3 秒倒计时和会话保活](docs/images/login.jpg)
 
 50 个专门设计的非登录表单均未被误提交。另在 Chrome 原生填充、0 秒延迟下验证 12 个风险用例，也未发现误提交。4 个公开练习站中，3 个在按一次 Tab 后登录成功，1 个标明新密码的页面被拦截。没有一个站点在这轮测试中实现全程零操作。结果来自 Linux 测试环境，不能推断内网网站的成功率。
+
+| 系统和 Chrome for Testing 版本 | 通过项目 | 覆盖范围 |
+| --- | --- | --- |
+| [Ubuntu 稳定版及 Beta](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50480299408) | 各 336 / 336 | 包含原生密码填充、续期和撤权测试。4 个公开练习站另计 |
+| [Windows x64 和 macOS ARM64 稳定版](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50483443174) | 各 274 / 274 | 无头模式。7 项已加载扩展的检查，247 项模拟表单和 20 项模拟弹窗检查 |
+
+所有任务使用同一个 1.1.0 ZIP。Windows 和 macOS 未验证原生填充或在线登录。两组结果含相同用例，不能相加估算网站覆盖量。
 
 <details>
 <summary>查看实测结果和设计对比图</summary>
@@ -59,7 +67,9 @@ Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 J
 
 ## 复现兼容性测试
 
-打开 [Actions](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)，选择 Run workflow。测试从打包 ZIP 解压加载正式扩展。offline 和 beta 使用隔离的 Chrome for Testing、虚构凭据和合成页面，public 只检查公开的练习登录站点。各任务把逐项结果写入 out/results.json。仅测试工具需要联网安装依赖或访问练习站，所有测试文件都排除在扩展 ZIP 之外。
+打开 [Linux 回归任务](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)，选择 Run workflow。测试从打包 ZIP 解压加载正式扩展。offline 和 beta 使用隔离的 Chrome for Testing、虚构凭据和合成页面，public 只检查公开的练习登录站点。各任务把逐项结果写入 out/results.json。
+
+[桌面端补测](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml) 直接读取 dist 中的发布包并核对源码，在 Windows 和 macOS 临时配置中加载，检测默认无站点权限、无动态脚本等初始状态，并运行模拟页面和弹窗用例。结果写入 out/desktop.json。仅测试工具需要联网安装依赖或访问练习站，所有测试文件都排除在扩展 ZIP 之外。
 
 [本地数据处理说明](docs/privacy.html)
 
