@@ -6,9 +6,22 @@
 
 Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 JavaScript、HTML 和 CSS，零运行依赖，无需安装 Node 或编译。
 
-[下载 1.1.0 安装包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/main/dist/Qingxu-1.1.0.zip) · [测试报告](docs/Qingxu-1.1.0-QA.html) · [三套延迟交互设计](docs/Qingxu-Delay-Review.html)
+[下载 1.1.0 安装包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/main/dist/Qingxu-1.1.0.zip) · [一图看回归结果](docs/Qingxu-1.1.0-QA.png) · [延迟设置三方案](docs/Qingxu-1.1.0-Review.jpg) · [隐私政策](https://qingxu-chrome-privacy.farmerjohnlyh.chatgpt.site/)
 
-测试时，50 个专门设计的非登录表单均未被提交。4 个公开练习站中，3 个在按一次 Tab 后登录成功，1 个标明新密码的页面被拦截。详见[对应的测试记录](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50480299408)。HTML 文件下载后在浏览器打开即可。
+![轻续的实际设置界面，示例网站开启了自动登录、3 秒倒计时和会话保活](docs/images/login.jpg)
+
+50 个专门设计的非登录表单均未被误提交。另在 Chrome 原生填充、0 秒延迟下验证 12 个风险用例，也未发现误提交。4 个公开练习站中，3 个在按一次 Tab 后登录成功，1 个标明新密码的页面被拦截。没有一个站点在这轮测试中实现全程零操作。结果来自 Linux 测试环境，不能推断内网网站的成功率。
+
+<details>
+<summary>查看实测结果和设计对比图</summary>
+
+![1.1.0 回归简报，含基线对比、公开站结果和测试局限](docs/Qingxu-1.1.0-QA.png)
+
+![三套延迟交互草案。当前版本采用首页滑杆和页面内取消](docs/Qingxu-1.1.0-Review.jpg)
+
+[自动化测试记录](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50480299408) · [逐项测试报告](docs/Qingxu-1.1.0-QA.html) · [交互演示](docs/Qingxu-Delay-Review.html)。后两项可下载至本地打开。
+
+</details>
 
 ## 使用
 
@@ -18,6 +31,8 @@ Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 J
 4. 如网站提供会话续期弹窗且公司允许，可以单独开启「会话保活」。没有续期提示的网站无需启用此项。不同端口、子域名和跳转后的统一认证站点需要分别配置。
 5. 识别到明确的退出按钮或登出路径后会暂停本次浏览器会话中的自动操作。再次使用时点击「恢复自动操作」。无法覆盖所有自定义退出操作，共用电脑或离开前建议关闭两个开关。
 6. 在「管理网站」移除授权，或关闭本站两个开关。企业管理的浏览器可能限制本地加载或网站权限，请遵守组织的设置。
+
+[深色模式](docs/images/dark.jpg) · [按网站管理](docs/images/sites.jpg) · [隐私说明](docs/images/privacy.jpg)。界面截图使用示例域名和模拟开关状态。
 
 ## 触发范围
 
