@@ -1,0 +1,69 @@
+:root {
+ color-scheme: light dark;
+ --bg:#f4f6fa; --card:#ffffffed; --ink:#171b24; --secondary:#5c6576; --tint:#0868d7; --danger:#c33934;
+ --line:#17294013; --press:#73829912; --off:#d7dae1; --top:#e1edff; --green:#148553;
+ --on:#27bb64; --glow:#daf8f4; --teal:#00877d; --apos:#e8f2ff;
+ font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+@media(prefers-color-scheme:dark) {
+ :root{--bg:#14161b;--card:#25282ff5;--ink:#f5f6fa;--secondary:#b2b9c6;--tint:#78baff;--line:#ffffff18;--press:#ffffff0b;--off:#51545c;--green:#57db91;--top:#1a2843;--glow:#133935;--apos:#1b3855;--teal:#57dcce;--danger:#ff827a;}
+}
+*{box-sizing:border-box}
+[hidden],.defs{display:none!important}
+body{width:364px;max-height:592px;margin:0;color:var(--ink);background:radial-gradient(ellipse at 86% -8%,var(--glow),transparent 41%),radial-gradient(ellipse at 8% 0,var(--top),transparent 48%),var(--bg);padding:16px 16px 12px;-webkit-font-smoothing:antialiased}
+header,.logo,.link,.row,footer,.item{display:flex;align-items:center}
+header,.row,.item{justify-content:space-between}
+header{padding:0 4px 0 3px}
+.logo{font-size:17px;gap:8px;letter-spacing:.02em}
+button{cursor:pointer;font:inherit;color:inherit;background:none;padding:0;border:0}
+button:disabled{cursor:default}
+button:focus-visible{outline:3px solid var(--tint);outline-offset:-3px;border-radius:12px}
+.link{color:var(--tint);gap:4px;font-size:13px;min-height:28px;border-radius:8px;padding-inline:4px}
+.link:hover{background:var(--press)}
+.link:active{opacity:.65}
+svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.link svg{width:16px;height:16px}
+.hero{padding:20px 6px 22px;text-align:center}
+.status{display:inline-flex;align-items:center;color:var(--secondary);font-weight:500;font-size:12px;gap:6px}
+.status:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.status[data-mode="on"]{color:var(--green)}
+.status[data-mode="paused"]{color:var(--danger)}
+h1,h2,h3,p{margin:0}
+h1{font-size:23px;line-height:1.28;overflow-wrap:anywhere;letter-spacing:-.035em;font-weight:650;margin:6px 0}
+h1.long{font-size:18px}
+p,small,footer{color:var(--secondary);font-size:12px;line-height:1.6}
+#resume{margin:6px auto -9px}
+.card{background:var(--card);box-shadow:0 2px 8px #18284305,0 .5px 1.5px #132c4910,inset 0 0 0 1px var(--line);border-radius:19px;overflow:hidden}
+.row,.item{gap:12px;width:100%;padding:16px 15px;text-align:left;position:relative}
+.row:hover:enabled{background:var(--press)}
+.row:disabled{opacity:.6}
+.row+.row:before,.item+.item:before{position:absolute;height:1px;content:"";top:0;left:59px;right:0;background:var(--line)}
+.dot{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:10px}
+.blue{background:var(--apos);color:var(--tint)}
+.teal{background:var(--glow);color:var(--teal)}
+.copy{flex:1;min-width:0;overflow-wrap:anywhere}
+strong{display:block;font-size:15px;font-weight:600;line-height:1.4}
+small{display:block;line-height:1.45;margin-top:3px}
+.switch{flex:none;width:43px;height:26px;display:flex;align-items:center;background:var(--off);border-radius:17px;padding:2px;transition:background .2s}
+.switch:before{content:"";width:22px;height:22px;border-radius:50%;background:white;box-shadow:0 1px 3px #0002,0 2px 5px #0001;transition:transform .22s cubic-bezier(.3,.7,.4,1)}
+[aria-checked="true"] .switch{background:var(--on)}
+[aria-checked="true"] .switch:before{transform:translateX(17px)}
+.note{padding:11px 4px 0;text-align:center}
+footer{padding-top:13px;justify-content:center;min-height:40px}
+#about{font-size:12px;gap:5px;color:var(--secondary)}
+#about svg{color:var(--teal)}
+h2{font-size:21px;margin:22px 4px 7px}
+.intro{margin:0 4px 15px}
+#list{max-height:343px;overflow:auto}
+#list:empty{display:none}
+.item strong{font-size:13px}
+.item .link{color:var(--danger)}
+.item{padding:13px 14px;gap:10px}
+.detail{margin-top:15px;padding:18px 19px}
+h3{font-size:14px;font-weight:600;margin-bottom:4px}
+.detail p+h3{margin-top:16px}
+.detail p{line-height:1.7}
+#error{color:var(--danger);font-size:12px;text-align:center;padding-top:10px}
+@media(prefers-reduced-motion:reduce){*,:before{transition:none!important}}
+@media(forced-colors:active){.switch{border:1px solid ButtonText}.switch:before{background:ButtonText}}
+

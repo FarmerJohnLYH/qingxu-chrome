@@ -1,0 +1,9 @@
+*.zip
+SHA256SUMS
+__pycache__/
+out/
+browser-fixture/
+tests/results.txt
+*.env
+.env*
+.venv/

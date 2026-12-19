@@ -1,0 +1,528 @@
+// Run with node --test tests/worker.test.cjs. No browser profile, network or npm packages.
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { webcrypto } = require('node:crypto');
+
+const SITE = 'https://portal.example.test';
+const OTHER = 'https://other.example.test';
+const EXT_ID = 'a'.repeat(32);
+const CLAIM = { op: 'claim', kind: 'login' };
+const RENEW = { op: 'claim', kind: 'renew' };
+const STATUS = { op: 'status' };
+const enabled = { login: true, renew: true };
+
+function event() {
+  const listeners = new Set();
+  return {
+    addListener: fn => listeners.add(fn),
+    removeListener: fn => listeners.delete(fn),
+    emit: (...args) => Array.from(listeners, fn => fn(...args))
+  };
+}
+
+function area(initial = {}) {
+  const data = structuredClone(initial);
+  return {
+    async get(keys = null) {
+      if (keys === null) return structuredClone(data);
+      const defaults = typeof keys === 'string' ? { [keys]: undefined }
+        : Array.isArray(keys) ? Object.fromEntries(keys.map(k => [k, undefined])) : keys;
+      const result = {};
+      for (const [k, fallback] of Object.entries(defaults)) {
+        if (Object.hasOwn(data, k)) result[k] = data[k];
+        else if (fallback !== undefined) result[k] = fallback;
+      }
+      return structuredClone(result);
+    },
+    async set(values) { Object.assign(data, structuredClone(values)); },
+    async remove(keys) { for (const k of [keys].flat()) delete data[k]; },
+    async clear() { for (const key of Object.keys(data)) delete data[key]; },
+    async setAccessLevel() {},
+    onChanged: event()
+  };
+}
+
+function fixture({ sites = { [SITE]: enabled }, granted = Object.keys(sites) } = {}) {
+  const origins = new Set(granted.map(s => 'https://' + new URL(s).hostname + '/*'));
+  const tabs = new Map();
+  const win = { id: 1, focused: true, type: 'normal' };
+  const chrome = {
+    runtime: {
+      id: EXT_ID, getURL: file => 'chrome-extension://' + EXT_ID + '/' + file,
+      onMessage: event(), onInstalled: event(), onStartup: event(), onSuspend: event(),
+      onConnect: event()
+    },
+    storage: { local: area({ sites }), session: area(), onChanged: event() },
+    permissions: {
+      async contains(request) {
+        return Boolean(request.origins?.length) && request.origins.every(o => origins.has(o));
+      },
+      async getAll() { return { origins: [...origins], permissions: ['activeTab', 'storage', 'scripting'] }; },
+      async remove(req) { return req.origins.every(o => origins.delete(o)); },
+      onRemoved: event(), onAdded: event()
+    },
+    tabs: {
+      async get(id) {
+        if (!tabs.has(id)) throw new Error('No tab with id ' + id);
+        return structuredClone(tabs.get(id));
+      },
+      async query(filter) {
+        return structuredClone([...tabs.values()].filter(t =>
+          (!filter.active || t.active) && (!filter.windowId || t.windowId === filter.windowId) &&
+          (!filter.lastFocusedWindow || win.focused)));
+      },
+      async sendMessage() {},
+      onRemoved: event(), onUpdated: event(), onActivated: event()
+    },
+    windows: {
+      async get() { return { ...win }; },
+      async getLastFocused() { return { ...win }; },
+      onFocusChanged: event()
+    },
+    scripting: {
+      async getRegisteredContentScripts() { return []; }, async registerContentScripts() {},
+      async unregisterContentScripts() {}, async updateContentScripts() {}, async executeScript() { return []; }
+    },
+    action: { async setBadgeText() {}, async setBadgeBackgroundColor() {}, async setTitle() {} }
+  };
+  const context = {
+    chrome, console, URL, URLSearchParams, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+    crypto: webcrypto, structuredClone, btoa, atob
+  };
+  context.self = context;
+  context.importScripts = (...scripts) => {
+    for (const file of scripts) {
+      const filename = path.resolve(__dirname, '../extension', file);
+      vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
+    }
+  };
+  context.importScripts('worker.js');
+
+  function sender(origin = SITE, id = 1) {
+    const url = origin + '/login';
+    const tab = { id, windowId: 1, url, active: true, incognito: false, status: 'complete' };
+    tabs.set(id, tab);
+    return { id: EXT_ID, frameId: 0, tab: { ...tab }, origin, url,
+      documentId: webcrypto.randomUUID(), documentLifecycle: 'active' };
+  }
+
+  function send(message, from = sender()) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Missing response to ' + message.op)), 1200);
+      function respond(data) { clearTimeout(timer); resolve(structuredClone(data)); }
+      const returns = chrome.runtime.onMessage.emit(structuredClone(message), structuredClone(from), respond);
+      for (const r of returns) if (r?.then) r.then(respond, reject);
+      if (!returns.some(r => r === true || r?.then)) respond(undefined);
+    });
+  }
+
+  return { send, sender, tabs, win, origins, chrome };
+}
+
+test('status reflects independent site switches and claims respect them', async () => {
+  for (const login of [false, true]) {
+    const f = fixture({ sites: { [SITE]: { login, renew: !login } } });
+    const s = await f.send(STATUS);
+    assert.equal(s.ok, true);
+    assert.equal(s.login, login);
+    assert.equal(s.renew, !login);
+    assert.equal(s.paused, false);
+    assert.notEqual((await f.send(login ? RENEW : CLAIM))?.ok, true);
+    assert.equal((await f.send(login ? CLAIM : RENEW)).ok, true);
+  }
+});
+
+test('a saved preference without Chrome permission does not authorize a claim', async () => {
+  const f = fixture();
+  assert.equal((await f.send(STATUS)).login, true);
+  f.origins.clear();
+  for (const msg of [CLAIM, RENEW]) assert.notEqual((await f.send(msg))?.ok, true);
+});
+
+test('a host grant without a site rule cannot authorize an arbitrary origin or port', async () => {
+  const f = fixture({ granted: [SITE, OTHER] });
+  for (const origin of [OTHER, SITE + ':9443', 'http://portal.example.test', 'https://sub.portal.example.test']) {
+    const from = f.sender(origin);
+    for (const msg of [CLAIM, RENEW]) assert.notEqual((await f.send(msg, from))?.ok, true, origin);
+  }
+  assert.equal((await f.send(CLAIM)).ok, true);
+});
+
+test('an explicitly configured HTTPS port works only on that origin', async () => {
+  const origin = SITE + ':8443';
+  const f = fixture({ sites: { [origin]: enabled } });
+  assert.notEqual((await f.send(CLAIM, f.sender(SITE)))?.ok, true);
+  assert.equal((await f.send(CLAIM, f.sender(origin))).ok, true);
+});
+
+test('non-top-frame, foreign extension and unknown operation are rejected', async () => {
+  const f = fixture();
+  const page = f.sender();
+  for (const patch of [{ frameId: 7 }, { id: 'b'.repeat(32) }, { tab: undefined }]) {
+    assert.notEqual((await f.send(CLAIM, { ...page, ...patch }))?.ok, true);
+  }
+  assert.notEqual((await f.send({ op: 'claim', kind: 'other' }, page))?.ok, true);
+  assert.equal((await f.send(CLAIM, page)).ok, true);
+});
+
+test('an old tab snapshot cannot authorize a background or navigated tab', async () => {
+  for (const msg of [CLAIM, RENEW]) {
+    const f = fixture();
+    const page = f.sender();
+    const tab = f.tabs.get(page.tab.id);
+    tab.active = false;
+    assert.notEqual((await f.send(msg, page))?.ok, true);
+    tab.active = true;
+    f.win.focused = false;
+    assert.notEqual((await f.send(msg, page))?.ok, true);
+    f.win.focused = true;
+    tab.url = OTHER + '/home';
+    assert.notEqual((await f.send(msg, page))?.ok, true);
+  }
+});
+
+test('simultaneous claims and immediate reloads share one cooldown per origin', async () => {
+  for (const msg of [CLAIM, RENEW]) {
+    const f = fixture({ sites: { [SITE]: enabled, [OTHER]: enabled } });
+    const first = f.sender(SITE, 1);
+    const claims = await Promise.all(Array.from({ length: 8 }, () => f.send(msg, first)));
+    assert.equal(claims.filter(r => r?.ok === true).length, 1);
+    f.tabs.get(1).active = false;
+    assert.notEqual((await f.send(msg, f.sender(SITE, 2)))?.ok, true);
+    f.tabs.get(2).active = false;
+    assert.equal((await f.send(msg, f.sender(OTHER, 3))).ok, true);
+  }
+});
+
+test('manual sign-out pauses login and renewal across tabs only for the same origin', async () => {
+  const f = fixture({ sites: { [SITE]: enabled, [OTHER]: enabled } });
+  await f.send({ op: 'logout' }, f.sender());
+  f.tabs.get(1).active = false;
+  const next = f.sender(SITE, 2);
+  assert.equal((await f.send(STATUS, next)).paused, true);
+  for (const msg of [CLAIM, RENEW]) assert.notEqual((await f.send(msg, next))?.ok, true);
+  f.tabs.get(2).active = false;
+  assert.equal((await f.send(CLAIM, f.sender(OTHER, 3))).ok, true);
+});
+
+const pop = {id: EXT_ID, url: 'chrome-extension://' + EXT_ID + '/popup.html'};
+const SET = {op:'set', origin:SITE, tabId:1, login:true, renew:false};
+
+test('only popup may add a site, only after grant and with a matching active tab', async () => {
+  const f=fixture({sites:{}});
+  const page=f.sender();
+  assert.equal((await f.send(SET,pop)).ok,false);
+  f.origins.add(SITE+'/*');
+  assert.equal((await f.send(SET,page)).ok,false);
+  f.tabs.get(1).url = OTHER;
+  assert.equal((await f.send(SET,pop)).ok,false);
+  f.tabs.get(1).url = SITE+'/login?arbitrary=1';
+  assert.equal((await f.send(SET,pop)).ok,true);
+  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{[SITE]:{login:true,renew:false}}});
+  assert.equal((await f.send({op:'list'},pop)).rows.length,1);
+  assert.equal((await f.send({op:'list'},page)).ok,false);
+});
+
+test('registration uses only exact HTTPS hosts, final removal releases permission', async () => {
+  const f=fixture({sites:{},granted:[SITE]});
+  f.sender();
+  const scripts = new Map();
+  f.chrome.scripting.getRegisteredContentScripts=async()=>[...scripts.values()];
+  f.chrome.scripting.registerContentScripts=async arr=>arr.forEach(v=>scripts.set(v.id,structuredClone(v)));
+  f.chrome.scripting.unregisterContentScripts=async spec=>spec.ids.forEach(id=>scripts.delete(id));
+  assert.equal((await f.send(SET,pop)).ok,true);
+  const spec=[...scripts.values()][0];
+  assert.deepEqual(spec.matches,[SITE+'/*']);
+  assert.deepEqual(spec.js,['content.js']);
+  assert.equal(spec.allFrames,false);
+  assert.equal(spec.world,'ISOLATED');
+  assert.equal((await f.send({...SET,login:false},pop)).ok,true);
+  assert.equal(scripts.size,0);
+  assert.equal(f.origins.size,0);
+  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{}});
+});
+
+test('one port removal must not revoke the other port', async () => {
+  const alt=SITE+':9443';
+  const f=fixture({sites:{[SITE]:enabled,[alt]:enabled}});
+  assert.equal((await f.send({op:'remove',origin:alt},pop)).ok,true);
+  assert.equal(f.origins.has(SITE+'/*'),true);
+  assert.equal((await f.send(CLAIM,f.sender(alt))).ok,false);
+  assert.equal((await f.send(CLAIM,f.sender(SITE))).ok,true);
+});
+
+test('a paused origin can only be resumed by the popup', async () => {
+  const f=fixture();
+  const s=f.sender();
+  const resume={op:'resume',origin:SITE};
+  await f.send({op:'logout'},s);
+  assert.equal((await f.send(resume,s)).ok,false);
+  assert.equal((await f.send(CLAIM,s)).ok,false);
+  assert.equal((await f.send(resume,pop)).ok,true);
+  assert.equal((await f.send(CLAIM,s)).ok,true);
+});
+
+test('failed script registration rolls back both configuration and optional permission', async () => {
+  const f=fixture({sites:{},granted:[SITE]});
+  f.sender();
+  f.chrome.scripting.registerContentScripts=async()=>{throw Error('no');};
+  assert.equal((await f.send(SET,pop)).ok,false);
+  assert.equal(f.origins.size,0);
+  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{}});
+});
+
+// Stand up another worker instance over the same mocked browser state. This
+// keeps time deterministic and exercises startup without editing production JS.
+function restartWorker(f, clock = { now: 1_800_000_000_000 }) {
+  const { chrome } = f;
+  chrome.runtime.onMessage = event();
+  chrome.runtime.onStartup = event();
+  chrome.runtime.onInstalled = event();
+  chrome.permissions.onRemoved = event();
+  const context = vm.createContext({
+    chrome, console, URL, URLSearchParams, TextEncoder, TextDecoder, setTimeout, clearTimeout,
+    crypto: webcrypto, structuredClone, btoa, atob, Date: class extends Date {
+      static now() { return clock.now; }
+    }
+  });
+  context.self = context;
+  context.importScripts = (...names) => {
+    for (const name of names) {
+      const filename = path.resolve(__dirname, '../extension', name);
+      vm.runInContext(fs.readFileSync(filename, 'utf8'), context, {filename});
+    }
+  };
+  context.importScripts('worker.js');
+  return clock;
+}
+
+for (const [action, duration] of [[CLAIM, 120000], [RENEW, 60000]]) {
+  test(action.kind + ': shared cooldown ends exactly at ' + duration + ' ms', async () => {
+    const f = fixture(), clock = restartWorker(f);
+    const first = f.sender(SITE, 1);
+    assert.equal((await f.send(action, first)).ok, true);
+    f.tabs.get(1).active = false;
+    const next = f.sender(SITE, 2);
+    f.tabs.get(2).windowId = 2;
+    f.chrome.windows.get = async id => ({id, focused: id === 2});
+    clock.now += duration - 1;
+    assert.equal((await f.send(action, next)).ok, false);
+    clock.now++;
+    assert.equal((await f.send(action, next)).ok, true);
+    assert.equal((await f.send(action, next)).ok, false);
+  });
+}
+
+test('a single document cannot claim login twice even after cooldown; renewal may repeat', async () => {
+  const f = fixture(), clock = restartWorker(f), s = f.sender();
+  for (const action of [CLAIM, RENEW]) assert.equal((await f.send(action, s)).ok, true);
+  clock.now += 600000;
+  assert.equal((await f.send(CLAIM, s)).ok, false);
+  assert.equal((await f.send(RENEW, s)).ok, true);
+  assert.equal((await f.send(CLAIM, f.sender())).ok, true);
+});
+
+test('rolling the system clock back must not unlock a second login', async () => {
+  const f = fixture(), clock = restartWorker(f);
+  assert.equal((await f.send(CLAIM)).ok, true);
+  clock.now -= 3600000;
+  assert.equal((await f.send(CLAIM)).ok, false);
+});
+
+test('changing window focus during the session does not consume the inactive window’s slot', async () => {
+  const f = fixture(), a = f.sender(SITE, 1), b = f.sender(SITE, 2);
+  f.tabs.get(2).windowId = 2;
+  let currentWindow = 1;
+  f.chrome.windows.get = async id => ({id, focused: id === currentWindow});
+  assert.equal((await f.send(CLAIM,b)).ok, false);
+  currentWindow = 2;
+  assert.equal((await f.send(CLAIM,a)).ok, false);
+  assert.equal((await f.send(CLAIM,b)).ok, true);
+  currentWindow = 1;
+  assert.equal((await f.send(CLAIM,a)).ok, false);
+});
+
+test('closing, navigating or switching to a private tab blocks both actions', async () => {
+  for (const action of [CLAIM, RENEW]) {
+    const f = fixture(), s = f.sender(), t = f.tabs.get(1);
+    t.incognito = true;
+    assert.equal((await f.send(action, s)).ok, false);
+    t.incognito = false;
+    t.pendingUrl = OTHER + '/home';
+    assert.equal((await f.send(action, s)).ok, false);
+    f.tabs.delete(1);
+    assert.equal((await f.send(action, s)).ok, false);
+    assert.equal((await f.send(action, f.sender())).ok, true);
+  }
+});
+
+test('noncanonical, unsupported and credential-bearing URLs are rejected', async () => {
+  for (const name of ['http://portal.example.test', 'https://chromewebstore.google.com',
+    'https://chrome.google.com', 'https://*.example.test', 'not-a-url',
+    'https://demo:unused@portal.example.test', SITE + '/other', SITE + '?extra=1']) {
+    const f = fixture({sites:{}, granted:[SITE]});
+    const s = f.sender();
+    s.url = name;
+    f.tabs.get(1).url = name;
+    assert.equal((await f.send({...SET,origin:name},pop)).ok, false, name);
+    assert.equal((await f.send(CLAIM,s)).ok, false, name);
+    assert.deepEqual(await f.chrome.storage.local.get(), {sites:{}});
+  }
+});
+
+test('origin mismatch, missing document ID or an incognito sender cannot pause a site', async () => {
+  const f = fixture(), s = f.sender();
+  for (const patch of [{origin: OTHER}, {documentId: ''}, {url:'https://example.invalid/login'},
+    {tab:{...s.tab,incognito:true}}, {tab:{...s.tab,url:OTHER + '/login'}}, {tab:{...s.tab,id:'1'}}]) {
+    for (const message of [CLAIM,RENEW,{op:'logout'}])
+      assert.equal((await f.send(message, {...s,...patch})).ok, false);
+  }
+  assert.equal((await f.send(STATUS,s)).paused, false);
+  assert.deepEqual(await f.chrome.storage.session.get(), {});
+});
+
+test('content message cannot select a different origin or execute popup commands', async () => {
+  const f = fixture({sites:{[SITE]:enabled,[OTHER]:enabled}}), s = f.sender(SITE,1);
+  const other = f.sender(OTHER,2);
+  for (const op of ['list','set','remove','resume'])
+    assert.equal((await f.send({op,origin:OTHER,tabId:2,login:true,renew:true},s)).ok, false);
+  assert.equal((await f.send({...CLAIM,origin:OTHER,tabId:2},s)).ok, true);
+  assert.equal((await f.send({op:'logout',origin:OTHER,tabId:2},s)).ok, true);
+  assert.equal((await f.send(STATUS,s)).paused, true);
+  assert.equal((await f.send(STATUS,other)).paused, false);
+  assert.equal((await f.send(CLAIM,other)).ok, true);
+});
+
+test('two ports on the same HTTPS host have independent pause and cooldown state', async () => {
+  const alt = SITE + ':8443';
+  const f = fixture({sites:{[SITE]:enabled,[alt]:enabled}});
+  const a = f.sender(SITE,1), b = f.sender(alt,2);
+  assert.equal((await f.send(CLAIM,a)).ok, true);
+  await f.send({op:'logout'},a);
+  assert.equal((await f.send(CLAIM,b)).ok, true);
+  assert.equal((await f.send(RENEW,b)).ok, true);
+  assert.equal((await f.send(RENEW,a)).ok, false);
+  assert.equal((await f.send({op:'resume',origin:SITE},pop)).ok, true);
+  assert.equal((await f.send(CLAIM,f.sender(SITE,3))).ok, false);
+  assert.equal((await f.send(RENEW,a)).ok, true);
+});
+
+test('queue order preserves sign-out before concurrent login and renewal attempts', async () => {
+  const f=fixture(), s=f.sender(), alt=f.sender(SITE,2);
+  const results=await Promise.all([f.send({op:'logout'},s), f.send(CLAIM,alt), f.send(RENEW,s)]);
+  assert.deepEqual(results.map(x=>x.ok), [true,false,false]);
+  assert.equal((await f.send(STATUS,alt)).paused, true);
+});
+
+test('pausing survives worker suspension; a new browser session restores only settings', async () => {
+  const f=fixture();
+  const clock=restartWorker(f);
+  const s=f.sender();
+  await f.send(CLAIM,s);
+  await f.send({op:'logout'},s);
+  restartWorker(f,clock);
+  assert.equal((await f.send(STATUS,s)).paused, true);
+  assert.equal((await f.send({op:'resume',origin:SITE},pop)).ok, true);
+  assert.equal((await f.send(CLAIM,f.sender())).ok, false);
+  await f.send({op:'logout'},s);
+  await f.chrome.storage.session.clear();
+  restartWorker(f,clock);
+  f.chrome.runtime.onStartup.emit();
+  const next=f.sender();
+  assert.deepEqual(await f.send(STATUS,next), {ok:true,...enabled,paused:false});
+  assert.equal((await f.send(CLAIM,next)).ok, true);
+});
+
+test('permission removal event purges settings, session guard and registration for that host only', async () => {
+  const f=fixture({sites:{[SITE]:enabled,[OTHER]:enabled}});
+  let script;
+  f.chrome.scripting.getRegisteredContentScripts=async()=>script?[script]:[];
+  f.chrome.scripting.registerContentScripts=async specs=>{script=structuredClone(specs[0]);};
+  f.chrome.scripting.updateContentScripts=async specs=>Object.assign(script,structuredClone(specs[0]));
+  f.chrome.runtime.onInstalled.emit({reason:'update'});
+  const a=f.sender(SITE,1), b=f.sender(OTHER,2);
+  await f.send(CLAIM,a);
+  await f.send(CLAIM,b);
+  assert.deepEqual(script.matches,[OTHER+'/*',SITE+'/*'].sort());
+  f.origins.delete(SITE+'/*');
+  f.chrome.permissions.onRemoved.emit({origins:[SITE+'/*']});
+  const result=await f.send({op:'list'},pop);
+  assert.deepEqual(result.rows,[{origin:OTHER,...enabled,paused:false}]);
+  assert.deepEqual(script.matches,[OTHER+'/*']);
+  assert.equal(JSON.stringify(await f.chrome.storage.session.get()).includes(SITE),false);
+  assert.equal((await f.send(CLAIM,f.sender(OTHER,3))).ok,false);
+  f.origins.add(SITE+'/*');
+  assert.equal((await f.send(STATUS,a)).ok,false);
+});
+
+test('refreshing a site injects only into matching, non-discarded, ordinary tabs', async () => {
+  const f=fixture({sites:{},granted:[SITE]});
+  for(const [i,o] of [SITE,SITE,OTHER,SITE+':9999',SITE,SITE].entries()) f.sender(o,i+1);
+  f.tabs.get(2).active=false;
+  f.tabs.get(5).discarded=true;
+  f.tabs.get(6).incognito=true;
+  const ids=[],stops=[];
+  f.chrome.scripting.executeScript=async spec=>{
+    assert.deepEqual(structuredClone(spec.files),['content.js']);
+    assert.equal(spec.world,'ISOLATED');
+    ids.push(spec.target.tabId);
+  };
+  f.chrome.tabs.sendMessage=async(id,msg,opts)=>{
+    if(msg.op==='stop' && opts.frameId===0) stops.push(id);
+  };
+  assert.equal((await f.send(SET,pop)).ok,true);
+  assert.deepEqual(ids,[1,2]);
+  assert.equal((await f.send({op:'remove',origin:SITE},pop)).ok,true);
+  assert.deepEqual(stops,[1,2]);
+});
+
+test('the worker stores no page path, query string, hash or extra message fields', async () => {
+  const f=fixture({sites:{},granted:[SITE]});
+  const s=f.sender();
+  s.url=s.tab.url=f.tabs.get(1).url=SITE+'/path-marker?q=query-marker#hash-marker';
+  const extras={otherField:'extra-marker',text:'input-marker'};
+  assert.equal((await f.send({...SET,...extras},pop)).ok,true);
+  assert.equal((await f.send({...CLAIM,...extras},s)).ok,true);
+  await f.send({op:'logout',...extras},s);
+  const stored=await Promise.all([f.chrome.storage.local.get(),f.chrome.storage.session.get(),
+    f.send({op:'list'},pop),f.send(STATUS,s)]);
+  assert.doesNotMatch(JSON.stringify(stored),/-marker/);
+  assert.deepEqual(stored[0],{sites:{[SITE]:{login:true,renew:false}}});
+  assert.deepEqual(stored[3],{ok:true,login:true,renew:false,paused:true});
+});
+
+test('storage failure cannot authorize an action or block future requests', async () => {
+  const f=fixture(),s=f.sender(),store=f.chrome.storage.session;
+  const save=store.set;
+  store.set=async()=>{throw Error('simulated storage failure');};
+  assert.equal((await f.send(CLAIM,s)).ok,false);
+  assert.deepEqual(await store.get(),{});
+  store.set=save;
+  assert.equal((await f.send(CLAIM,s)).ok,true);
+});
+
+test('permission withdrawal during a foreground lookup cancels the pending claim', async () => {
+  const f=fixture(), s=f.sender();
+  const original=f.chrome.windows.get;
+  f.chrome.windows.get=async id=>{
+    f.origins.clear();
+    f.chrome.permissions.onRemoved.emit({origins:[SITE+'/*']});
+    return original(id);
+  };
+  const result=await f.send(CLAIM,s);
+  assert.equal(result.ok,false);
+});
+
+test('inactive Chrome document lifecycle cannot authorize login or renewal', async () => {
+  for (const documentLifecycle of ['prerender','cached','pending_deletion']) {
+    for (const action of [CLAIM,RENEW]) {
+      const f=fixture(),s=f.sender();
+      const result=await f.send(action,{...s,documentLifecycle});
+      assert.equal(result.ok,false,documentLifecycle+' '+action.kind);
+    }
+  }
+});

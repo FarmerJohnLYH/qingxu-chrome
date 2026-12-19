@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>轻续 · 本地 DOM 回归测试</title>
+  <style>
+    body {max-width:760px;margin:32px auto;font:16px/1.6 system-ui;color:#252b36;background:#f5f6fa;padding:0 20px}
+    h1 {font-size:24px} p{color:#546174} button{padding:8px 16px;color:white;background:#0764cd;border:none;border-radius:12px;font:inherit}
+    input{display:block;width:180px;height:28px;margin:4px} #stage{position:fixed;top:0;left:0;z-index:2;background:white}
+    li{color:#067240} li.bad{color:#af1828} #summary{display:block;margin-top:12px;font-weight:bold}
+  </style>
+  <script src="fixture.js" defer></script><script src="dom.js" defer></script>
+</head>
+<body>
+  <h1>轻续 · 本地 DOM 回归测试</h1>
+  <p>模拟浏览器填充标志、可信事件、当前站点、焦点、时钟和扩展通信。使用真实表单校验、遮挡判断与提交事件。全部为虚构数据，页面禁止网络请求和表单外送。</p>
+  <button id="run" type="button">运行全部测试</button>
+  <div id="summary" aria-live="polite">等待运行</div>
+  <ol id="results"></ol>
+  <div id="stage"></div>
+</body>
+</html>
