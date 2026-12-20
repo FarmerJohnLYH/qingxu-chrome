@@ -7,7 +7,9 @@
 
 Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 JavaScript、HTML 和 CSS，零运行依赖，无需安装 Node 或编译。
 
-[下载 1.1.0 安装包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/main/dist/Qingxu-1.1.0.zip) · [一图看回归结果](docs/Qingxu-1.1.0-QA.png) · [延迟设置三方案](docs/Qingxu-1.1.0-Review.jpg) · [隐私政策](https://qingxu-chrome-privacy.farmerjohnlyh.chatgpt.site/)
+**[从 Chrome 应用商店安装](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl)** · [GitHub Release](https://github.com/FarmerJohnLYH/qingxu-chrome/releases/tag/v1.1.0) · [下载 1.1.0 安装包](https://github.com/FarmerJohnLYH/qingxu-chrome/releases/download/v1.1.0/Qingxu-1.1.0.zip)
+
+[一图看回归结果](docs/Qingxu-1.1.0-QA.png) · [延迟设置三方案](docs/Qingxu-1.1.0-Review.jpg) · [隐私政策](https://qingxu-chrome-privacy.farmerjohnlyh.chatgpt.site/)
 
 ![轻续的实际设置界面，示例网站开启了自动登录、3 秒倒计时和会话保活](docs/images/login.jpg)
 
@@ -33,7 +35,7 @@ Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 J
 
 ## 使用
 
-1. 解压安装包。在电脑上打开 `chrome://extensions`，开启开发者模式，选择「加载已解压的扩展程序」，选中直接包含 manifest.json 的文件夹。如果你下载的是源码包，请选 extension 子目录。
+1. 推荐在电脑上打开 [Chrome 应用商店](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl)，点击「添加至 Chrome」。若之前加载过解压版，请先停用旧副本，安装后重新确认网站授权和延迟设置。需要离线安装时，解压 ZIP，打开 `chrome://extensions` 并开启开发者模式，点「加载已解压的扩展程序」，选中直接包含 manifest.json 的文件夹并保留它。若使用源码包，请选 extension 子目录。
 2. 打开你信任的 HTTPS 登录页，点击轻续。先打开「自动登录」，按 Chrome 的提示授予该主机权限。关掉弹窗，让网页回到前台。首次授权前已完成填充的非必填表单可能需要重载一次。Chrome 要求验证身份、点击或选择账号时，请照常操作。
 3. 开启自动登录时，按站点设置 0～10 秒延迟，默认 3 秒。等待期间可在页面右下角点「取消」，本页不再尝试。0 秒通过检查后立即申请提交，没有取消窗口。浏览器可能仍需一次按键、点击或账号选择。
 4. 如网站提供会话续期弹窗且公司允许，可以单独开启「会话保活」。没有续期提示的网站无需启用此项。不同端口、子域名和跳转后的统一认证站点需要分别配置。
