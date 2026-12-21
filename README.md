@@ -1,26 +1,34 @@
-# 轻续 1.2.0 全站试用版
+# 轻续 1.2.1 全站试用版
 
 [![回归测试](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml/badge.svg?branch=trial%2Fall-sites)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)
 [![Windows 和 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml/badge.svg?branch=trial%2Fall-sites)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml)
 
-**[下载 1.2.0 试用 ZIP](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/4f64f7ca27b7d6bc038e66bd24f0d0fd210a40d1/dist/Qingxu-1.2.0.zip)** · [源码主分支](https://github.com/FarmerJohnLYH/qingxu-chrome/tree/main) · [本版隐私说明](docs/privacy.html)
+**[下载 1.2.1 试用 ZIP](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/a9096217c02242165cadff3d07268b4ac0d1ae96/dist/Qingxu-1.2.1.zip)** · [源码主分支](https://github.com/FarmerJohnLYH/qingxu-chrome/tree/main) · [本版隐私说明](docs/privacy.html)
 
 在 Chrome 120 及以上版本试用。此分支提供单站和全站两种模式，未向商店推送此次变更。扩展无运行依赖，源码就是实际执行的 JavaScript、HTML 和 CSS。
 
 1. 先停用旧版，解压到新文件夹。打开 `chrome://extensions`，开启「开发者模式」，选择「加载已解压的扩展程序」，选中直接含有 `manifest.json` 的目录。请只启用一个副本。
 2. 点轻续 →「管理网站」→「所有 HTTPS 网站」。打开「默认自动登录」并同意 Chrome 的授权。全站权限有效期间，新网站自动沿用此设置。也可独立打开「默认会话保活」。拒绝授权不会启用全站功能。
-3. 关闭轻续弹窗。Chrome 确认自动填充且通过表单检查后，默认等待 3 秒，可取消。若 Chrome 只预览填充内容，可能仍需按 Tab、选择账号或验证身份。
+3. 关闭轻续弹窗。Chrome 确认自动填充且通过表单检查后，默认等待 1 秒，可取消。若 Chrome 只预览填充内容，可能仍需按 Tab、选择账号或验证身份。
 4. 单站设置优先。在当前网站关闭两个开关即可排除该来源（含端口）。在「管理网站」点「跟随默认」可删除单独设置并恢复全站行为。关闭两项全站开关可释放全站权限，之后重新启用仍会保留全站模式下的例外。
 
 > 全站权限也涵盖个人邮箱、支付和管理后台。排除某站仅停止本站自动操作，Chrome 的全站访问权限仍然存在。建议在专用 Chrome 配置中试用。只想授权少量网站时，保持两个全站开关关闭并按站点启用。HTTP、无痕和浏览器限制的页面不适用，企业策略优先。
 
-试用 ZIP 的 SHA-256 为 `5eaffa1699fb7ad4229a3a38ea2432bb29e21c00d27f664cf58a598d92c04fd8`。
+试用 ZIP 的 SHA-256 为 `29fd6b1d4020543af74b3fefc84d7a497c05ae65b9d4b14c02ee79081ea05f55`。
 
 ![管理网站弹窗示例，所有 HTTPS 网站自动登录，单独排除一个示例站点](docs/images/all-sites-trial.png)
 
 上图为 Chrome 渲染的试用版设置页，使用虚构站点展示不同的单站规则。
 
-### 1.2.0 回归结果
+### 1.2.1 的默认延迟
+
+默认等待 **1 秒**。全部 11 档都能正确提交 10 个模拟登录表单。0 秒会在 3 个表单显示风险信号前提交，1～10 秒在 50 个模拟风险表单上均未误提交。网站可能在更晚才更新，任何固定延迟都不能保证识别所有表单。0 秒仍可按站设置，不显示倒计时，无法取消。
+
+从 1.2.0 解压版升级时，关闭轻续，将 ZIP 内文件覆盖到原目录，重新加载并刷新网页。全站默认和没有保存过延迟的站点更新为 1 秒。已单独保存的秒数原样保留，包括旧版保存的 3 秒。要把其中某站改为 1 秒，在首页调整滑块即可，无需清除其余设置。
+
+[延迟对照与完整回归结果](docs/Qingxu-1.2.1-QA.md)
+
+### 1.2.0 历史回归结果
 
 - [Linux 实测](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50746320833)中，Chrome for Testing 139、159 稳定版和 161 Beta 各通过 13 项全站检查。实际操作 Chrome 权限框，先取消，再允许一次。两个不同的模拟 HTTPS 站点分别提交一次，未请求额外单站权限。第二站先排除再恢复，排除时无提交。关闭全站权限后，首次访问第三站无提交。每次登录均按过一次 Tab 确认自动填充。
 - 同一回归的每个隔离环境通过 59 项后台与安全测试、271 项模拟表单检查、31 项模拟弹窗检查，及 16 项会话、16 项风险与取消测试。后两类沿用单站授权。另在独立的单站模式下检查了 4 个公开练习站，3 个登录成功，1 个带新密码标记的表单未提交。
@@ -90,7 +98,7 @@ ZIP 的 SHA-256 为 `c7d121923419cdfb25942c10f0a7c7f7dc071af907ac56fb7bc07be653e
 
 1. 按上文步骤安装，保持「管理网站」中两个全站开关关闭。若使用源码包，请加载 extension 子目录。
 2. 打开你信任的 HTTPS 登录页，点击轻续。先打开「自动登录」，按 Chrome 的提示授予该主机权限。关掉弹窗，让网页回到前台。首次授权前已完成填充的非必填表单可能需要重载一次。Chrome 要求验证身份、点击或选择账号时，请照常操作。
-3. 开启自动登录时，按站点设置 0～10 秒延迟，默认 3 秒。等待期间可在页面右下角点「取消」，本页不再尝试。0 秒通过检查后立即申请提交，没有取消窗口。浏览器可能仍需一次按键、点击或账号选择。
+3. 开启自动登录时，按站点设置 0～10 秒延迟，默认 1 秒。等待期间可在页面右下角点「取消」，本页不再尝试。0 秒通过检查后立即申请提交，没有取消窗口。浏览器可能仍需一次按键、点击或账号选择。
 4. 如网站提供会话续期弹窗且公司允许，可以单独开启「会话保活」。没有续期提示的网站无需启用此项。不同端口、子域名和跳转后的统一认证站点需要分别配置。
 5. 识别到明确的退出按钮或登出路径后会暂停本次浏览器会话中的自动操作。再次使用时点击「恢复自动操作」。无法覆盖所有自定义退出操作，共用电脑或离开前建议关闭两个开关。
 6. 在「管理网站」移除授权，或关闭本站两个开关。企业管理的浏览器可能限制本地加载或网站权限，请遵守组织的设置。
