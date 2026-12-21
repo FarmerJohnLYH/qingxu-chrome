@@ -87,15 +87,21 @@ async function reconcile(sites) {
     }]);
   }
 }
-async function refreshTabs(origin, enabled) {
-  const tabs = await chrome.tabs.query({url: pattern(origin)});
-  await Promise.allSettled(tabs.filter(t => !t.incognito && !t.discarded && site(t.url) === origin).map(async t => {
-    if (enabled) {
-      await chrome.scripting.executeScript({target: {tabId: t.id}, files: ['content.js'], world: 'ISOLATED'});
-    } else {
-      await chrome.tabs.sendMessage(t.id, {op:'stop'}, {frameId: 0});
+// An inactive renderer may never reply. Persist the policy first, then notify
+// existing tabs independently. Neither injection nor a tab's response owns
+// the queue that protects writes, logout and the one-shot claim.
+function refreshTabs(origin, enabled) {
+  chrome.tabs.query({url: pattern(origin)}).then(tabs => {
+    for (const t of tabs) {
+      if (t.incognito || t.discarded || site(t.url) !== origin) continue;
+      const action = enabled
+        ? chrome.scripting.executeScript({target: {tabId: t.id}, files: ['content.js'],
+            world: 'ISOLATED', injectImmediately: true})
+        : chrome.tabs.sendMessage(t.id, {op:'refresh'}, {frameId: 0});
+      // A page may close or lose site access before the notification arrives.
+      action.catch(() => {});
     }
-  }));
+  }).catch(() => {});
 }
 async function repair() {
   await locked;
@@ -112,10 +118,11 @@ async function repair() {
 async function control(msg) {
   const sites = await getSites();
   if (msg.op === 'list') {
-    const rows = [];
-    for (const [origin, policy] of Object.entries(sites)) {
-      rows.push({origin, ...flags(policy), paused: !!(await guard(origin)).paused});
-    }
+    const origins = Object.keys(sites).filter(o => site(o) === o);
+    const guards = await chrome.storage.session.get(origins.map(key));
+    const rows = origins.map(origin => ({
+      origin, ...flags(sites[origin]), paused: !!guards[key(origin)]?.paused
+    }));
     return {ok: true, rows};
   }
   const o = msg.origin;
@@ -123,7 +130,7 @@ async function control(msg) {
   if (msg.op === 'resume' && sites[o]) {
     if (!(await permitted(o))) return denied();
     await pause(o, false);
-    await refreshTabs(o, true);
+    refreshTabs(o, true);
     return {ok: true};
   }
   if (!['set','remove'].includes(msg.op)) return denied();
@@ -131,7 +138,7 @@ async function control(msg) {
   const enable = msg.op === 'set' && (p.login || p.renew);
   if (enable) {
     const t = await chrome.tabs.get(msg.tabId);
-    if (!t.active || t.incognito || site(t.url) !== o || !(await permitted(o))) return denied();
+    if (!t.active || t.incognito || t.pendingUrl || site(t.url) !== o || !(await permitted(o))) return denied();
   }
   const next = {...sites};
   if (enable) next[o] = p;
@@ -145,7 +152,7 @@ async function control(msg) {
       await chrome.permissions.remove({origins:[pattern(o)]}).catch(() => {});
     throw err;
   }
-  await refreshTabs(o, enable).catch(() => {});
+  refreshTabs(o, enable);
   if (!enable) {
     await chrome.storage.session.remove(key(o));
     if (!Object.keys(next).some(x => pattern(x) === pattern(o))) {
@@ -154,8 +161,15 @@ async function control(msg) {
   }
   return {ok: true};
 }
+let repairing = Promise.resolve();
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || sender.id !== chrome.runtime.id) { reply(denied()); return false; }
+  // A snapshot must not wait for unrelated content-script requests. Respect
+  // an earlier startup or permission repair before showing the saved sites.
+  if (sender.url === POPUP && msg.op === 'list') {
+    Promise.all([locked, repairing]).then(() => control(msg)).then(reply, () => reply(denied()));
+    return true;
+  }
   serial(async () => {
     await locked;
     if (sender.url === POPUP) return control(msg);
@@ -163,7 +177,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }).then(reply, () => reply(denied()));
   return true;
 });
-const sync = () => { serial(repair).catch(() => {}); };
+const sync = () => { repairing = serial(repair).catch(() => {}); };
 chrome.runtime.onInstalled.addListener(sync);
 chrome.runtime.onStartup.addListener(sync);
 chrome.permissions.onRemoved.addListener(sync);

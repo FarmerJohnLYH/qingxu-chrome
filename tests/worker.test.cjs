@@ -465,20 +465,113 @@ test('refreshing a site injects only into matching, non-discarded, ordinary tabs
   f.tabs.get(2).active=false;
   f.tabs.get(5).discarded=true;
   f.tabs.get(6).incognito=true;
-  const ids=[],stops=[];
+  const ids=[],notifications=[];
   f.chrome.scripting.executeScript=async spec=>{
     assert.deepEqual(structuredClone(spec.files),['content.js']);
     assert.equal(spec.world,'ISOLATED');
     ids.push(spec.target.tabId);
   };
-  f.chrome.tabs.sendMessage=async(id,msg,opts)=>{
-    if(msg.op==='stop' && opts.frameId===0) stops.push(id);
-  };
+  f.chrome.tabs.sendMessage=async(id,msg,opts)=>notifications.push([id,opts.frameId]);
   assert.equal((await f.send(SET,pop)).ok,true);
+  await new Promise(setImmediate);
   assert.deepEqual(ids,[1,2]);
+  notifications.length=0;
   assert.equal((await f.send({op:'remove',origin:SITE},pop)).ok,true);
-  assert.deepEqual(stops,[1,2]);
+  await new Promise(setImmediate);
+  assert.deepEqual(notifications,[[1,0],[2,0]]);
 });
+
+// Hold one Chrome call until the test explicitly releases it. Subsequent calls
+// are healthy, so the test detects dependencies on the stalled operation only.
+function holdNext(t, api, method) {
+  const original = api[method];
+  const {promise, resolve} = Promise.withResolvers();
+  let started = false;
+  api[method] = async function(...args) {
+    api[method] = original;
+    started = true;
+    await promise;
+    return original.apply(this, args);
+  };
+  t.after(resolve);
+  return {
+    async assertStarted() {
+      await new Promise(setImmediate);
+      assert.ok(started, method + ' was never called');
+    },
+    release: resolve
+  };
+}
+
+for (const method of ['executeScript', 'sendMessage']) {
+  test('pending ' + method + ' cannot block settings, revocation or re-enabling', async t => {
+    const injecting = method === 'executeScript';
+    const f = fixture({sites: injecting ? {} : {[SITE]: enabled}, granted: [SITE]});
+    const page = f.sender();
+    const gate = holdNext(t, injecting ? f.chrome.scripting : f.chrome.tabs, method);
+    const list = async () => (await f.send({op:'list'}, pop)).rows;
+    const remove = {op:'remove', origin:SITE};
+
+    assert.ok((await f.send(injecting ? SET : remove, pop)).ok);
+    await gate.assertStarted();
+    if (injecting) {
+      assert.equal((await list())[0].origin, SITE);
+      assert.equal((await f.send(STATUS, page)).login, true);
+      assert.ok((await f.send({...SET, delay:0}, pop)).ok);
+      assert.equal((await f.send(STATUS, page)).delay, 0);
+      assert.ok((await f.send({...SET, login:false}, pop)).ok);
+    }
+    assert.deepEqual(await list(), []);
+    assert.equal(f.origins.has(SITE+'/*'), false);
+    assert.equal((await f.send(STATUS, page)).ok, false);
+    assert.equal((await f.send(CLAIM, page)).ok, false);
+
+    f.origins.add(SITE+'/*');
+    assert.ok((await f.send({...SET, delay:7}, pop)).ok);
+    assert.equal((await f.send(STATUS, page)).delay, 7);
+    assert.deepEqual(await list(), [{origin:SITE, login:true, renew:false, delay:7, paused:false}]);
+    gate.release();
+    await new Promise(setImmediate);
+    assert.equal((await f.send(STATUS, page)).delay, 7);
+  });
+}
+
+test('Chrome can revoke a site while its resume injection is still pending', async t => {
+  const f = fixture(), page = f.sender();
+  assert.ok((await f.send({op:'logout'}, page)).ok);
+  const gate = holdNext(t, f.chrome.scripting, 'executeScript');
+  assert.ok((await f.send({op:'resume', origin:SITE}, pop)).ok);
+  await gate.assertStarted();
+  assert.equal((await f.send(STATUS, page)).paused, false);
+  f.origins.clear();
+  f.chrome.permissions.onRemoved.emit({origins:[SITE+'/*']});
+  assert.deepEqual((await f.send({op:'list'}, pop)).rows, []);
+  assert.equal((await f.send(CLAIM, page)).ok, false);
+  gate.release();
+  await new Promise(setImmediate);
+  assert.deepEqual(await f.chrome.storage.local.get('sites'), {sites:{}});
+  assert.deepEqual(await f.chrome.storage.session.get(), {});
+  assert.equal((await f.send(STATUS, page)).ok, false);
+});
+
+for (const request of [STATUS, CLAIM]) {
+  test('popup list still responds during a pending ' + request.op + ' check', async t => {
+    const f = fixture(), page = f.sender();
+    const gate = request === STATUS ? holdNext(t, f.chrome.permissions, 'contains')
+      : holdNext(t, f.chrome.windows, 'get');
+    const pending = Promise.allSettled([f.send(request, page)]);
+    try {
+      await gate.assertStarted();
+      const reply = await f.send({op:'list'}, pop);
+      assert.deepEqual(reply.rows, [{origin:SITE, ...enabled, delay:3, paused:false}]);
+    } finally {
+      gate.release();
+      await pending;
+    }
+    const [result] = await pending;
+    assert.equal(result.value?.ok, true);
+  });
+}
 
 test('the worker stores no page path, query string, hash or extra message fields', async () => {
   const f=fixture({sites:{},granted:[SITE]});

@@ -4,7 +4,38 @@ The extension API is simulated in those files. This suite exercises the popup
 UI only. Permission grants and storage are covered by the installed build.
 """
 
+import json
 from html import escape
+
+
+def with_fault(source, operation, failure):
+    """Wrap only the preview's fake Chrome API. Keep the popup script intact."""
+    marker = "const chrome={"
+    assert source.count(marker) == 1, "Preview API mock changed"
+    wrapper = """
+const [operation, failure] = FAULT;
+const probe = window.probe = {query:0, list:0, set:0, grants:0, healthy:false, held:[]};
+// Shorten only this frame's read and write deadlines.
+const setTimeout = (fn, ms) => window.setTimeout(fn, [1200,1500,4000].includes(ms) ? 30 : ms);
+function hold(reply) {
+  return new Promise(resolve => probe.held.push(() => resolve(reply)));
+}
+async function call(op, run) {
+  const count = ++probe[op];
+  if (op !== operation || probe.healthy || (failure === 'once' && count > 1)) return run();
+  if (failure === 'reject') throw Error('simulated API rejection');
+  if (op === 'query') return hold([{id:9, url:'https://stale.example.test'}]);
+  if (op === 'list') return hold({ok:true, rows:[{origin:originTest, login:true, renew:true}]});
+  // The worker committed this write. Only its acknowledgement is delayed.
+  return hold(await run());
+}
+const chrome = {
+  tabs:{query: opts => call('query', () => mock.tabs.query(opts))},
+  permissions:{request: opts => { probe.grants++; return mock.permissions.request(opts); }},
+  runtime:{sendMessage: msg => call(msg.op, () => mock.runtime.sendMessage(msg))}
+};
+const mock={""".replace("FAULT", json.dumps([operation, failure]))
+    return source.replace(marker, wrapper)
 
 
 def run(context, preview_dir):
@@ -19,10 +50,12 @@ def run(context, preview_dir):
         requests.append(True)
         route.abort()
 
-    def load(name, scheme="light", motion="no-preference"):
-        # Inline the complete, unchanged preview in a popup-sized viewport.
+    def load(name, scheme="light", motion="no-preference", fault=None):
+        # Inline the complete preview in a popup-sized viewport.
         # All styles, scripts, and the logo are already embedded by preview.py.
         source = (preview_dir / (name + ".html")).read_text(encoding="utf-8")
+        if fault:
+            source = with_fault(source, *fault)
         page.bring_to_front()
         page.emulate_media(color_scheme=scheme, reduced_motion=motion)
         page.set_content(
@@ -62,6 +95,62 @@ def run(context, preview_dir):
             and frame.locator("#host").inner_text() == "portal.example.com"
             and frame.get_by_role("switch", name="自动登录", exact=True).is_enabled()
             and frame.get_by_role("switch", name="会话保活", exact=True).is_enabled()
+        )
+
+    def counts(frame):
+        return frame.evaluate("() => [probe.query, probe.list, probe.set, probe.grants]")
+
+    def release_late_replies(frame):
+        frame.evaluate("""async () => {
+            for (const reply of probe.held.splice(0)) reply();
+            await new Promise(resolve => window.setTimeout(resolve, 0));
+        }""")
+
+    def safe_error(frame):
+        return (
+            frame.locator("#state").get_attribute("data-mode") == "error"
+            and frame.locator("#retry").is_visible()
+            and frame.locator("#retry").is_enabled()
+            and all(frame.locator("#" + k).is_disabled() for k in ("login", "renew", "delay"))
+            and frame.locator("#resume").is_hidden()
+        )
+
+    def read_fault(operation, failure):
+        frame = load("first", fault=(operation, failure))
+        tab = operation == "query"
+        if failure == "once":
+            expected = [2, 1, 0, 0] if tab else [1, 2, 0, 0]
+        else:
+            if not safe_error(frame) or counts(frame) != ([2, 0, 0, 0] if tab else [1, 2, 0, 0]):
+                return False
+            frame.evaluate("probe.healthy = true")
+            frame.locator("#retry").click()
+            frame.locator('#state[data-mode="off"]').wait_for()
+            expected = [3, 1, 0, 0] if tab else [2, 3, 0, 0]
+        if not settings(frame, "off", False, False):
+            return False
+        release_late_replies(frame)
+        return (
+            settings(frame, "off", False, False)
+            and counts(frame) == expected
+            and frame.locator("#retry").is_hidden()
+            and frame.locator("#host").inner_text() == "portal.example.com"
+            and frame.locator("#login").is_enabled() and frame.locator("#renew").is_enabled()
+        )
+
+    def delayed_write():
+        frame = load("first", fault=("set", "stall"))
+        frame.locator("#login").click()
+        frame.locator("#retry").wait_for()
+        if not safe_error(frame) or counts(frame) != [1, 1, 1, 1]:
+            return False
+        frame.locator("#retry").click()
+        frame.locator('#state[data-mode="on"]').wait_for()
+        release_late_replies(frame)
+        return (
+            settings(frame, "on", True, False)
+            and counts(frame) == [2, 2, 1, 1]
+            and frame.locator("#retry").is_hidden() and frame.locator("#login").is_enabled()
         )
 
     def login_only():
@@ -280,6 +369,13 @@ def run(context, preview_dir):
 
     cases = {
         "popup_first_use_opt_in": first_use,
+        "popup_tab_retry_ignores_late_reply": lambda: read_fault("query", "once"),
+        "popup_list_retry_ignores_late_reply": lambda: read_fault("list", "once"),
+        "popup_tab_timeout_manual_retry": lambda: read_fault("query", "stall"),
+        "popup_list_timeout_manual_retry": lambda: read_fault("list", "stall"),
+        "popup_tab_rejection_disables_switches": lambda: read_fault("query", "reject"),
+        "popup_list_rejection_disables_switches": lambda: read_fault("list", "reject"),
+        "popup_write_timeout_no_replay": delayed_write,
         "popup_login_only": login_only,
         "popup_independent_switches": independent_switches,
         "popup_last_switch_removes_site": last_switch,

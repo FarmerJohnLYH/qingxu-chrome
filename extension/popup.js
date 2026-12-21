@@ -1,6 +1,7 @@
+(() => {
 'use strict';
 const $ = id => document.getElementById(id);
-let origin, tabId, rows = [], busy = false, current = 'current';
+let origin, tabId, rows = [], busy = false, ready = false, current = 'current';
 function error(message = '') {
   $('error').textContent = message;
   $('error').hidden = !message;
@@ -59,6 +60,11 @@ function el(tag, cls, label) {
   return x;
 }
 function drawList() {
+  if (!ready) {
+    $('total').textContent = '暂时无法读取网站设置。';
+    $('list').replaceChildren();
+    return;
+  }
   $('total').textContent = rows.length ? '已启用 ' + rows.length + ' 个网站。移除后，本站设置会一并删除。'
     : '还没有启用的网站。回到网页，打开需要的开关即可。';
   $('list').replaceChildren();
@@ -78,25 +84,54 @@ function drawList() {
     $('list').append(item);
   }
 }
-async function reload() {
+function bounded(task, ms) {
+  let timer;
+  return Promise.race([task, new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error()), ms);
+  })]).finally(() => clearTimeout(timer));
+}
+// Only retry reads. A delayed response cannot update the UI after a timeout.
+async function read(run) {
+  try { return await bounded(run(), 1200); }
+  catch { return bounded(run(), 1500); }
+}
+async function loadSites() {
   const reply = await chrome.runtime.sendMessage({op:'list'});
-  if (!reply?.ok) throw Error();
-  rows = reply.rows;
+  if (!reply?.ok || !Array.isArray(reply.rows)) throw Error();
+  return reply.rows;
+}
+function unavailable(reason) {
+  ready = false;
+  pendingDelay = undefined;
+  $('state').dataset.mode = 'error';
+  $('state').textContent = '检查未完成';
+  $('hint').textContent = reason;
+  $('retry').hidden = false;
+  $('resume').hidden = true;
+  $('delayRow').hidden = delayInput.disabled = true;
+  for (const name of controls) $(name).disabled = true;
+  if (current !== 'current') page('current');
+}
+async function reload() {
+  const reply = await read(loadSites);
+  rows = reply;
+  ready = true;
   draw();
 }
 async function apply(msg, permission) {
-  if (busy) return;
+  if (busy || !ready) return;
   busy = true; error();
+  draw();
   try {
     if (permission && !await chrome.permissions.request({origins:[permission]})) {
       error('未获得本站权限，设置没有改变。'); return;
     }
-    if (!(await chrome.runtime.sendMessage(msg))?.ok) throw Error();
+    if (!(await bounded(chrome.runtime.sendMessage(msg), 4000))?.ok) throw Error();
     await reload();
-  } catch { error('设置没有生效。请检查网站权限并重新打开轻续。'); }
+  } catch { unavailable('无法确认是否已保存，请重新检查网站设置。'); }
   finally {
     busy = false;
-    draw();
+    if (ready) draw();
     // Fast arrow-key repeats may arrive while a previous change is saving.
     const next = pendingDelay;
     pendingDelay = undefined;
@@ -127,17 +162,41 @@ $('sites').onclick = () => page('manage');
 $('home').onclick = () => page('current');
 $('resume').onclick = () => apply({op:'resume',origin});
 async function start() {
+  if (busy) return;
+  busy = true;
+  error();
+  ready = false;
+  origin = tabId = undefined;
+  $('retry').hidden = true;
+  $('sites').disabled = true;
+  $('state').textContent = '正在检查';
+  delete $('state').dataset.mode;
+  $('host').textContent = '当前网站';
+  $('hint').textContent = '正在识别当前标签页';
   try {
-    const [t] = await chrome.tabs.query({active:true,currentWindow:true});
-    if (t?.url && !t.incognito) {
+    const [t] = await read(() => chrome.tabs.query({active:true,currentWindow:true}));
+    if (!t || t.pendingUrl) throw Error();
+    if (t.url && !t.incognito && Number.isInteger(t.id)) {
       const u = new URL(t.url);
       if (u.protocol === 'https:' && !u.username && !u.password && !u.hostname.includes('*') &&
           !['chromewebstore.google.com','chrome.google.com'].includes(u.hostname)) {
         origin = u.origin;
         tabId = t.id;
+        $('host').textContent = u.host;
+        $('host').classList.toggle('long', u.host.length > 24);
       }
     }
+    $('hint').textContent = '正在读取本机设置';
     await reload();
-  } catch { error('无法获取当前网站，请重新打开轻续。'); }
+  } catch {
+    unavailable(origin ? '本机设置暂时不可用，请重试。' : '标签页没有就绪，请等网页加载后重试。');
+  } finally {
+    busy = false;
+    $('sites').disabled = false;
+    if (ready) draw();
+  }
 }
+$('retry').onclick = () => void start();
+$('reopen').hidden = true;
 void start();
+})();

@@ -50,6 +50,39 @@ def grant(popup, origin):
         popup.wait_for_timeout(450)
     return popup.evaluate("window.grant===true")
 
+def test_action(ctx, popup, grant_site):
+    """Open the installed action popup over a real HTTPS tab, not a preview."""
+    origin = 'https://action.example.test'
+    page = ctx.new_page()
+    checks = {'grant':False,'opened':False,'site':False,'switches':False,'saved':False}
+    view = "() => chrome.extension.getViews({type:'popup'})[0]"
+    page.route('**/*', lambda r: r.fulfill(content_type='text/html', body='<h1>Fixture</h1>'))
+    try:
+        page.goto(origin+'/login/')
+        checks['grant'] = grant_site(popup,origin)
+        if not checks['grant']: return checks
+        page.bring_to_front()
+        popup.evaluate("async () => {await chrome.action.openPopup()}")
+        popup.wait_for_function(f"() => ({view})()?.document.querySelector('#state[data-mode]')",polling=80)
+        checks['opened'] = True
+        checks['site'],checks['switches'] = popup.evaluate(f"""() => {{
+          const d = ({view})().document;
+          return [d.getElementById('host').textContent === 'action.example.test',
+                  ['login','renew'].every(id => !d.getElementById(id).disabled)];
+        }}""")
+        popup.evaluate(f"() => ({view})().document.getElementById('login').click()")
+        popup.wait_for_function(f"""() => ({view})()?.document
+          .querySelector('#login[aria-checked="true"]:enabled')""",polling=80)
+        checks['saved'] = popup.evaluate("""async origin =>
+            (await chrome.storage.local.get('sites')).sites?.[origin]?.login === true""",origin)
+    except Exception as exc:
+        print('Action popup',type(exc).__name__, str(exc).splitlines()[0][:150])
+    finally:
+        popup.evaluate(f"() => ({view})()?.close()")
+        page.close()
+        popup.evaluate("origin => chrome.runtime.sendMessage({op:'remove',origin})",origin)
+    return checks
+
 def main(ctx):
     ctx.set_default_timeout(5000)
     if ctx.service_workers:
@@ -81,7 +114,7 @@ def main(ctx):
     record('no-grants',popup.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"))
     from sites import test_site, SITES
     from session_e2e import run
-    import danger_e2e
+    import danger_e2e, gerrit_e2e
     trials = SITES[2:] if public else SITES[:2]
     def enable(page, origin, login=True, renew=True, delay=3):
         if not popup.evaluate("o=>chrome.permissions.contains({origins:[o+'/*']})",origin):
@@ -97,6 +130,7 @@ def main(ctx):
     ready=[]
     if not public:
         add_demo(manager, danger_e2e.ORIGIN, 'test_user', 'Synthetic-Example-3!')
+        add_demo(manager, gerrit_e2e.ORIGIN, 'test_user', 'Synthetic-Example-3!')
     for demo in trials:
         try:
             add_demo(manager, demo[1], demo[3], demo[4])
@@ -108,12 +142,15 @@ def main(ctx):
     record('saved',len(ready))
     manager.close()
     if not public:
+        record('action',test_action(ctx,popup,grant))
+        record('gerrit',gerrit_e2e.run(ctx,popup,enable))
         record('session',run(ctx,popup,enable))
         record('risk',danger_e2e.run(ctx,popup,enable))
     for demo in ready:
         record(demo[0],test_site(ctx,demo,enable))
     assert not results['failures'] and results['no-grants']
     if not public:
+        assert all(results['action'].values()) and all(results['gerrit'].values())
         assert all(results['session'].values()) and all(results['popup'].values()) and all(results['risk'].values())
         assert all(results[d[0]].get('no_repeat') for d in ready)
     assert len(ready)==len(trials)

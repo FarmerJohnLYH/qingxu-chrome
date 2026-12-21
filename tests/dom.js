@@ -22,6 +22,52 @@ change('非必填字段未收到填充事件', 'required data-auto value="placeh
 scenario('非必填字段收到填充事件', {html:login.replaceAll('required',''), before:c => {
   for (const input of stage.querySelectorAll('input')) c.event(input,'input');
 }, expected:'login'});
+// Self-POST, no required attributes, native submit input. All data is synthetic.
+const ldap = '<div id="gerrit_body"><h1>Sign In to Gerrit Code Review at <span id="hostName">sample.invalid</span></h1>' +
+  '<form id="login_form" action="/login/" method="POST" autocomplete="off">' +
+  '<input name="username" id="f_user" type="text" data-auto value="example">' +
+  '<input name="password" id="f_pass" type="password" data-auto value="placeholder">' +
+  '<input type="checkbox" id="f_remember" name="rememberme" checked>' +
+  '<input type="submit" id="b_signin" value="Sign In"><a href="/">Cancel</a></form></div>';
+function gerrit(name, options={}) {
+  scenario('Gerrit · '+name,{ldap:true,path:'/login/',html:ldap,...options});
+}
+gerrit('启用前已填充，三秒后提交一次', {expected:'login', at:3000});
+gerrit('零秒不附加延迟', {expected:'login', policy:{delay:0}, at:0});
+for (const [label, from, to] of [
+  ['用户名仅预览','value="example"','value=""'],
+  ['密码仅预览','value="placeholder"','value=""'],
+  ['密码手填','data-auto value="placeholder"','value="placeholder"'],
+  ['非同路径','action="/login/"','action="/auth"'],
+  ['非同源','action="/login/"','action="https://other.invalid/login/"'],
+  ['非标准表单','id="login_form"','id="other"'],
+  ['非标准密码名','name="password"','name="secret"'],
+  ['非标准用户名','name="username"','name="alias"'],
+  ['提交按钮变更','value="Sign In"','value="Confirm"'],
+  ['额外隐藏字段','</form>','<input type="hidden" name="csrf"></form>'],
+  ['多因子验证','</form>','<input autocomplete="one-time-code"></form>'],
+  ['危险标题','Sign In to','Confirm payment to'],
+  ['错误重绘','<form','<div id="error_message">Invalid credentials</div><form']
+]) gerrit(label, {html:ldap.replace(from,to)});
+gerrit('有可信填充事件也不重试报错页', {
+  html:ldap+'<div id="error_message">Error</div>',
+  before:c=>[get('f_pass'),get('f_user')].forEach(el=>c.event(el,'input'))
+});
+gerrit('人工改动记住登录选项', {before:c=>c.event(get('f_remember'),'change')});
+gerrit('等待时用户改密码', {before:c=>c.later(()=>{
+  const el=get('f_pass'); el.removeAttribute('data-auto'); c.event(el,'input'); el.dataset.auto='';
+},150)});
+gerrit('等待时变更目标', {before:c=>c.later(()=>{get('login_form').action='/session';},100)});
+gerrit('提交前复检错误', {claim:'login',onClaim:()=>stage.insertAdjacentHTML('beforeend','<div id="error_message">Failure</div>')});
+gerrit('无站点授权', {policy:{ok:false}});
+gerrit('后台页面', {focus:false});
+scenario('查询策略时收到有效填充事件', {html:login.replaceAll('required',''), early:event=>{
+  for(const el of stage.querySelectorAll('input')) event(el,'input');
+}, expected:'login'});
+scenario('查询策略时手动编辑', {early:event=>{
+  const el=stage.querySelector('[type="password"]'); el.removeAttribute('data-auto');
+  event(el,'input'); el.dataset.auto='';
+}});
 change('跨域提交', '/login', 'https://other.invalid/login');
 change('降级为 HTTP', '/login', 'http://sample.invalid/login');
 change('GET 提交', 'method="post"', 'method="get"');
@@ -410,6 +456,7 @@ stage.addEventListener('click', event => {
   if (event.target.closest('section button')) events.push('renew');
 },true);
 async function execute(t) {
+  if (t.ldap) document.body.id='login_ldap';
   stage.innerHTML = t.html ?? login;
   const timer = clock(), trusted = new WeakSet(), listeners = new Set(), claims = [];
   let claimAt, logout = 0, reads = 0, focused = t.focus !== false;
@@ -435,6 +482,7 @@ async function execute(t) {
   }
   try {
     window.runFixture({...timer,chrome,location:new URL(testOrigin+(t.path||'/login')),trusted,focused:()=>focused});
+    t.early?.(event);
     for(let i=0;i<10;i++) await Promise.resolve();
     if(t.use) event(document.body,'pointerdown');
     t.before?.({event,later:timer.setTimeout,blur:()=>{focused=false;},
@@ -446,6 +494,7 @@ async function execute(t) {
       stage.append(document.createElement('span'));
       await timer.drain();
     }
+    if (t.ldap && stage.querySelector('input[required]')) throw Error('未恢复原有约束');
     if (t.at !== undefined && t.at!==claimAt) throw Error('触发时间 '+claimAt+' ms，应为 '+t.at+' ms');
     if (reads || events.join(',') !== (t.expected || '') || claims.join(',') !== (t.claim ?? t.expected ?? '')
         || logout !== (t.logout || 0))
@@ -453,6 +502,7 @@ async function execute(t) {
   } finally {
     Object.defineProperty(HTMLInputElement.prototype,'value',initial);
     for(const receive of listeners) receive({op:'stop'},{id:'mock'});
+    if (t.ldap) document.body.removeAttribute('id');
     stage.replaceChildren();
   }
 }

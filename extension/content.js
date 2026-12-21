@@ -78,14 +78,18 @@
     'input[name*="otp" i]', 'input[name*="captcha" i]', 'input[name*="verification" i]',
     '[id*="captcha" i]', '[class*="captcha" i]', '[data-sitekey]',
     'iframe[src*="captcha" i]', 'iframe[src*="challenges.cloudflare" i]',
-    '[aria-invalid="true"]', '.login-error:not(:empty)'
+    '[aria-invalid="true"]', '.login-error:not(:empty)', '#error_message:not(:empty)'
   ].join(',');
   const filled = new WeakSet();
   let renewed = new WeakSet();
   let policy, stopped = false, attempted = false, manual = false;
   let timer, running = false, pending = false, lastUse = -Infinity, epoch = 0;
   let heartbeat, until = 0;
-  const observer = new MutationObserver(() => schedule());
+  const probed = new WeakSet();
+  const observer = new MutationObserver(records => {
+    // Ignore the synchronous required/restore pair from the native check.
+    if (records.some(r => r.attributeName !== 'required' || !probed.has(r.target))) schedule();
+  });
   const listeners = new AbortController();
   function visible(el) {
     if (!el || !el.isConnected || el.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]')
@@ -101,8 +105,33 @@
     return hit === el || el.contains(hit);
   }
   function auto(el) {
-    return el.matches(':autofill:valid') && !el.readOnly && visible(el) &&
-      (el.required || filled.has(el));
+    return el.matches(':autofill:valid') && !el.readOnly && visible(el);
+  }
+  function committed(el) {
+    return el.required || filled.has(el);
+  }
+  function nativeNonempty(el) {
+    if (el.required) return el.matches(':autofill:valid');
+    // A password preview can look filled while an optional input is empty.
+    // Ask the browser for a boolean, never the input contents. Restore the
+    // original constraints synchronously, before site handlers or submission.
+    probed.add(el);
+    try {
+      el.required = true;
+      return el.matches(':autofill:valid');
+    } finally { el.required = false; }
+  }
+  function prefilledGerrit(form, url, controls, user, pass, button) {
+    // Only the classic LDAP form can recover a fill that predates injection.
+    // Never generalize to optional fields on arbitrary password forms.
+    return /\/login\/?$/.test(location.pathname) && url.href === location.href &&
+      !!document.querySelector('body#login_ldap #gerrit_body h1 #hostName') &&
+      Element.prototype.matches.call(form, '#gerrit_body form#login_form') &&
+      controls.length === 4 && controls.some(el => el.matches('input#f_remember[type="checkbox"][name="rememberme"]')) &&
+      user.matches('input#f_user[type="text"][name="username"]') &&
+      pass.matches('input#f_pass[name="password"]') &&
+      button.matches('input#b_signin[type="submit"][value="Sign In" i]') &&
+      nativeNonempty(user) && nativeNonempty(pass);
   }
   function loginCandidate() {
     if (!policy?.login || attempted || manual || document.readyState === 'loading' ||
@@ -136,7 +165,9 @@
     const known = button.localName === 'button'
       ? loginText.test(normal(button.innerText))
       : button.matches('input[type="submit" i]:is([value="登录"],[value="登入"],[value="登陆"],[value="Log in" i],[value="Sign in" i],[value="Login" i])');
-    if (known) return {kind:'login', button, form, pass, user:users[0], action:url.href, page:location.href};
+    if (!known || (!(committed(users[0]) && committed(pass)) &&
+        !prefilledGerrit(form, url, controls, users[0], pass, button))) return;
+    return {kind:'login', button, form, pass, user:users[0], action:url.href, page:location.href};
   }
   function renewalCandidate() {
     if (!policy?.renew) return;
@@ -292,18 +323,18 @@
   }
   function fieldChange(e) {
     const el = e.target;
-    if (!policy?.login || stopped || !e.isTrusted || !(el instanceof HTMLInputElement) ||
+    if (policy?.login === false || stopped || !e.isTrusted || !(el instanceof HTMLInputElement) ||
         !['password','text','email','tel','checkbox'].includes(el.type) || !el.form ||
         !Element.prototype.querySelector.call(el.form,'input[type="password" i]')) return;
     if (el.type!=='checkbox' && el.matches(':autofill')) filled.add(el);
-    else { manual = true; epoch++; cancelWait?.(); }
+    else { manual = true; if (policy) epoch++; cancelWait?.(); }
     schedule();
   }
   function onSubmit(e) {
-    if (!policy || stopped || !(e.target instanceof HTMLFormElement)) return;
+    if (stopped || !(e.target instanceof HTMLFormElement)) return;
     if (outURL.test(attr(e.target,'action'))) signOut();
     if (Element.prototype.querySelector.call(e.target,'input[type="password" i]')) {
-      manual = true; epoch++; cancelWait?.();
+      manual = true; if (policy) epoch++; cancelWait?.();
     }
   }
   function wake() {
@@ -335,7 +366,11 @@
     delete globalThis[slot];
   }
   function receive(msg,sender) {
-    if (sender.id === chrome.runtime.id && msg.op === 'stop') stop();
+    if (sender.id !== chrome.runtime.id) return;
+    if (msg.op === 'stop') stop();
+    // A delayed notification may arrive after re-enabling. Always consult
+    // the current policy instead of acting on a stale removal.
+    if (msg.op === 'refresh') void refresh();
   }
   globalThis[slot] = {refresh};
   chrome.runtime.onMessage.addListener(receive);

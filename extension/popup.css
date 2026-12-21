@@ -27,12 +27,14 @@ svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.9;stroke-linecap:r
 .status{display:inline-flex;align-items:center;color:var(--secondary);font-weight:500;font-size:12px;gap:6px}
 .status:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
 .status[data-mode="on"]{color:var(--green)}
-.status[data-mode="paused"]{color:var(--danger)}
+.status[data-mode="error"],.status[data-mode="paused"]{color:var(--danger)}
 h1,h2,h3,p{margin:0}
 h1{font-size:23px;line-height:1.28;overflow-wrap:anywhere;letter-spacing:-.035em;font-weight:650;margin:6px 0}
 h1.long{font-size:18px}
 p,small,footer{color:var(--secondary);font-size:12px;line-height:1.6}
-#resume{margin:6px auto -9px}
+#resume,#retry{margin:6px auto -9px}
+#reopen{color:var(--tint);font-size:13px;visibility:hidden;animation:show-reload 0s 4s forwards}
+@keyframes show-reload{to{visibility:visible}}
 .card{background:var(--card);box-shadow:0 2px 8px #18284305,0 .5px 1.5px #132c4910,inset 0 0 0 1px var(--line);border-radius:19px;overflow:hidden}
 .row,.item{gap:12px;width:100%;padding:16px 15px;text-align:left;position:relative}
 .row:hover:enabled{background:var(--press)}
