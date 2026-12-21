@@ -1,25 +1,38 @@
-# 轻续 1.1.2
+# 轻续 1.2.0 全站试用版
 
-[![回归测试](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)
-[![Windows 和 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml)
+[![回归测试](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml/badge.svg?branch=trial%2Fall-sites)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)
+[![Windows 和 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml/badge.svg?branch=trial%2Fall-sites)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml)
 
-> 早期测试包 1.0.0 与 1.0.1 可能把同源的非登录请求当作登录提交。请先停用旧版，再换用此修复版。仅对你信任、允许自动登录的普通登录页启用。涉及支付、删除、签批或管理员操作的域名请保留手动登录。
+**[下载 1.2.0 试用 ZIP](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/4f64f7ca27b7d6bc038e66bd24f0d0fd210a40d1/dist/Qingxu-1.2.0.zip)** · [源码主分支](https://github.com/FarmerJohnLYH/qingxu-chrome/tree/main) · [本版隐私说明](docs/privacy.html)
 
-Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 JavaScript、HTML 和 CSS，零运行依赖，无需安装 Node 或编译。
+在 Chrome 120 及以上版本试用。此分支提供单站和全站两种模式，未向商店推送此次变更。扩展无运行依赖，源码就是实际执行的 JavaScript、HTML 和 CSS。
 
-**[1.1.2 本地测试包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/71047e4bcdd9662ef141edc5d3bdf7d96026755b/dist/Qingxu-1.1.2.zip)** · [Chrome 应用商店](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl) · [GitHub Releases](https://github.com/FarmerJohnLYH/qingxu-chrome/releases)
+1. 先停用旧版，解压到新文件夹。打开 `chrome://extensions`，开启「开发者模式」，选择「加载已解压的扩展程序」，选中直接含有 `manifest.json` 的目录。请只启用一个副本。
+2. 点轻续 →「管理网站」→「所有 HTTPS 网站」。打开「默认自动登录」并同意 Chrome 的授权。全站权限有效期间，新网站自动沿用此设置。也可独立打开「默认会话保活」。拒绝授权不会启用全站功能。
+3. 关闭轻续弹窗。Chrome 确认自动填充且通过表单检查后，默认等待 3 秒，可取消。若 Chrome 只预览填充内容，可能仍需按 Tab、选择账号或验证身份。
+4. 单站设置优先。在当前网站关闭两个开关即可排除该来源（含端口）。在「管理网站」点「跟随默认」可删除单独设置并恢复全站行为。关闭两项全站开关可释放全站权限，之后重新启用仍会保留全站模式下的例外。
 
-请在 `chrome://extensions` 核对实际版本。商店版和解压版请只启用一个，避免重复提交。
+> 全站权限也涵盖个人邮箱、支付和管理后台。排除某站仅停止本站自动操作，Chrome 的全站访问权限仍然存在。建议在专用 Chrome 配置中试用。只想授权少量网站时，保持两个全站开关关闭并按站点启用。HTTP、无痕和浏览器限制的页面不适用，企业策略优先。
 
-## 1.1.2 修复
+试用 ZIP 的 SHA-256 为 `5eaffa1699fb7ad4229a3a38ea2432bb29e21c00d27f664cf58a598d92c04fd8`。
+
+![管理网站弹窗示例，所有 HTTPS 网站自动登录，单独排除一个示例站点](docs/images/all-sites-trial.png)
+
+上图为 Chrome 渲染的试用版设置页，使用虚构站点展示不同的单站规则。
+
+### 1.2.0 回归结果
+
+- [Linux 实测](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50746320833)中，Chrome for Testing 139、159 稳定版和 161 Beta 各通过 13 项全站检查。实际操作 Chrome 权限框，先取消，再允许一次。两个不同的模拟 HTTPS 站点分别提交一次，未请求额外单站权限。第二站先排除再恢复，排除时无提交。关闭全站权限后，首次访问第三站无提交。每次登录均按过一次 Tab 确认自动填充。
+- 同一回归的每个隔离环境通过 59 项后台与安全测试、271 项模拟表单检查、31 项模拟弹窗检查，及 16 项会话、16 项风险与取消测试。后两类沿用单站授权。另在独立的单站模式下检查了 4 个公开练习站，3 个登录成功，1 个带新密码标记的表单未提交。
+- [Windows x64 和 macOS ARM64](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50746320757) 上验证了安装包启动、271 项模拟表单和 31 项模拟弹窗。另在 Windows Chrome 120 测试首次安装和重启。未在这些系统上测试原生填充。测试没有访问企业内网。
+
+## 1.1.2 历史修复
 
 旧版启动时直接调用 `chrome.storage.local.setAccessLevel`。浏览器没有这个方法时，Chrome 会报 `Service worker registration failed. Status code: 15`，弹窗即使能显示当前域名，也无法读取设置。1.1.2 先注册后台监听，再检查方法是否可用。
 
 - 在支持该接口的浏览器中，轻续继续把本机设置限制在受信任的扩展环境内。如果调用失败，自动操作会停止，弹窗会提示重试。
 - 在不支持的浏览器中，轻续使用 Chrome 原有的扩展本地存储。此时浏览器无法额外隔离本扩展自己的内容脚本。轻续的内容脚本没有直接访问存储的代码，只能通过后台请求当前站点的状态。普通网页没有获得扩展存储权限。
 - 没有增加任何权限，未更改登录表单识别及提交逻辑。Jenkins 构建参数页可以设置站点开关，轻续不会因此触发构建。
-
-**从解压版升级**　关闭旧版轻续，将 ZIP 内容覆盖到原目录，确认 `manifest.json` 位于该目录第一层。在 `chrome://extensions` 重新加载或开启轻续，确认版本为 1.1.2，再刷新目标网页。不要同时启用两份轻续。
 
 ### 1.1.2 验证范围
 
@@ -73,9 +86,9 @@ ZIP 的 SHA-256 为 `c7d121923419cdfb25942c10f0a7c7f7dc071af907ac56fb7bc07be653e
 
 </details>
 
-## 使用
+## 按站点使用
 
-1. 推荐在电脑上打开 [Chrome 应用商店](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl)，点击「添加至 Chrome」。若之前加载过解压版，请先停用旧副本，安装后重新确认网站授权和延迟设置。需要离线安装时，解压 ZIP，打开 `chrome://extensions` 并开启开发者模式，点「加载已解压的扩展程序」，选中直接包含 manifest.json 的文件夹并保留它。若使用源码包，请选 extension 子目录。
+1. 按上文步骤安装，保持「管理网站」中两个全站开关关闭。若使用源码包，请加载 extension 子目录。
 2. 打开你信任的 HTTPS 登录页，点击轻续。先打开「自动登录」，按 Chrome 的提示授予该主机权限。关掉弹窗，让网页回到前台。首次授权前已完成填充的非必填表单可能需要重载一次。Chrome 要求验证身份、点击或选择账号时，请照常操作。
 3. 开启自动登录时，按站点设置 0～10 秒延迟，默认 3 秒。等待期间可在页面右下角点「取消」，本页不再尝试。0 秒通过检查后立即申请提交，没有取消窗口。浏览器可能仍需一次按键、点击或账号选择。
 4. 如网站提供会话续期弹窗且公司允许，可以单独开启「会话保活」。没有续期提示的网站无需启用此项。不同端口、子域名和跳转后的统一认证站点需要分别配置。
@@ -95,8 +108,8 @@ ZIP 的 SHA-256 为 `c7d121923419cdfb25942c10f0a7c7f7dc071af907ac56fb7bc07be653e
 ## 权限与数据流
 
 - activeTab 用于打开弹窗时获取当前页面，scripting 用于注册和更新顶层隔离脚本，storage 用于站点设置和防重。
-- optional_host_permissions 中的 https://*/* 是可选范围。安装时无网站授权，开启开关时只申请当前主机。Chrome 主机授权跨端口，后台再次检查精确来源。主动操作前还会复核网站权限和前台页状态。无 tabs、cookies、webRequest、debugger、历史记录、原生消息或剪贴板权限。
-- 本地配置仅含来源、两个布尔开关和等待秒数。短期 session 存储仅含操作时间、文档标识及暂停状态。扩展不记录按键字符，不读取账号或密码输入框的值、Cookie 或令牌。脚本不包含直连网络、遥测、远程资源或远程更新代码。浏览器仍按自己的更新策略管理扩展。
+- optional_host_permissions 中的 https://*/* 是可选范围。安装时无网站授权，打开单站开关时只申请当前主机，在「管理网站」开启全站功能时会请求所有 HTTPS 主机。Chrome 主机授权跨端口，后台再次检查精确来源。主动操作前还会复核网站权限和前台页状态。无 tabs、cookies、webRequest、debugger、历史记录、原生消息或剪贴板权限。
+- 本地配置只保存全站开关、单独设置或排除的来源、各自的开关与等待秒数。浏览新网站不会自动添加站点设置。短期 session 存储仅含操作时间、文档标识及暂停状态。扩展不记录按键字符，不读取账号或密码输入框的值、Cookie 或令牌。脚本不包含直连网络、遥测、远程资源或远程更新代码。浏览器仍按自己的更新策略管理扩展。
 - Chrome 的网站授权在技术上可以接触网页 DOM。当前代码主动避开输入值。扩展页的 connect-src 'none' 不约束第三方网站，网页可能自行发请求、运行提交处理程序或重定向。请只授权可信站点。Chrome 本身及站点的网络请求不受轻续控制。
 
 ## 验证与重建
