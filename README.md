@@ -1,4 +1,4 @@
-# 轻续 1.1.1
+# 轻续 1.1.2
 
 [![回归测试](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)
 [![Windows 和 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml)
@@ -7,17 +7,35 @@
 
 Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 JavaScript、HTML 和 CSS，零运行依赖，无需安装 Node 或编译。
 
-**[1.1.1 本地测试包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/92db4c15d45860f519e82754522d8b461565b745/dist/Qingxu-1.1.1.zip)** · [Chrome 应用商店](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl) · [GitHub Releases](https://github.com/FarmerJohnLYH/qingxu-chrome/releases)
+**[1.1.2 本地测试包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/71047e4bcdd9662ef141edc5d3bdf7d96026755b/dist/Qingxu-1.1.2.zip)** · [Chrome 应用商店](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl) · [GitHub Releases](https://github.com/FarmerJohnLYH/qingxu-chrome/releases)
 
 请在 `chrome://extensions` 核对实际版本。商店版和解压版请只启用一个，避免重复提交。
 
-## 1.1.1 修复
+## 1.1.2 修复
+
+旧版启动时直接调用 `chrome.storage.local.setAccessLevel`。浏览器没有这个方法时，Chrome 会报 `Service worker registration failed. Status code: 15`，弹窗即使能显示当前域名，也无法读取设置。1.1.2 先注册后台监听，再检查方法是否可用。
+
+- 在支持该接口的浏览器中，轻续继续把本机设置限制在受信任的扩展环境内。如果调用失败，自动操作会停止，弹窗会提示重试。
+- 在不支持的浏览器中，轻续使用 Chrome 原有的扩展本地存储。此时浏览器无法额外隔离本扩展自己的内容脚本。轻续的内容脚本没有直接访问存储的代码，只能通过后台请求当前站点的状态。普通网页没有获得扩展存储权限。
+- 没有增加任何权限，未更改登录表单识别及提交逻辑。Jenkins 构建参数页可以设置站点开关，轻续不会因此触发构建。
+
+**从解压版升级**　关闭旧版轻续，将 ZIP 内容覆盖到原目录，确认 `manifest.json` 位于该目录第一层。在 `chrome://extensions` 重新加载或开启轻续，确认版本为 1.1.2，再刷新目标网页。不要同时启用两份轻续。
+
+### 1.1.2 验证范围
+
+- [Windows 与 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50717651291) 验证安装包启动、设置读取及权限检查。另用 Windows Chrome 120 进行首次加载和重启验证。
+- [Linux Chrome 139、稳定版与 Beta](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50717651230) 验证工具栏开关、模拟构建参数页、Gerrit 登录与错误拦截、会话续期、撤权和防重复提交。旧版浏览器只使用隔离的模拟网页。公开练习站单独使用稳定版。
+- [兼容性单测](tests/worker.test.cjs) 覆盖接口缺失、不是函数、同步抛错、异步拒绝和正常启用保护。测试使用虚构数据，没有访问企业内网。
+
+1.1.2 ZIP 的 SHA-256 为 `1ad25df706fb21a1db7994525400df498fefbb0962ceb43e157daee5ce5eafd7`。
+
+## 1.1.1 历史修复
 
 - 当前网站不再等其他标签页完成脚本注入或回应。读取失败会自动重试一次，再失败可点「重新检查」。保存超时后可手动重新读取状态，不会重复发送开关操作。
 - 支持 Chrome 先填好、用户再启用扩展的经典 Gerrit LDAP 登录页。只有标准四控件、同一地址的 HTTPS 登录 POST、两个原生自动填充标记及浏览器非空校验都满足时才会尝试。出现登录错误、额外验证或手动编辑时请自行处理。
 - 开启「自动登录」后请关掉弹窗，让网页回到前台。若 Chrome 只展示填充预览，按一次 Tab 或从 Chrome 的下拉框中选择账号。无需向轻续提供密码。
 
-### 本次回归
+### 1.1.1 回归
 
 | 环境 | 验证结果 |
 | --- | --- |
@@ -91,7 +109,7 @@ ZIP 的 SHA-256 为 `c7d121923419cdfb25942c10f0a7c7f7dc071af907ac56fb7bc07be653e
 
 ## 复现兼容性测试
 
-打开 [Linux 回归任务](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)，选择 Run workflow。测试从打包 ZIP 解压加载正式扩展。offline 和 beta 使用隔离的 Chrome for Testing、虚构凭据和合成页面，public 只检查公开的练习登录站点。各任务把逐项结果写入 out/results.json。
+打开 [Linux 回归任务](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)，选择 Run workflow。测试从打包 ZIP 解压加载正式扩展。offline、chrome139 和 beta 使用隔离的 Chrome for Testing、虚构凭据和合成页面，public 只检查公开的练习登录站点。各任务把逐项结果写入 out/results.json。
 
 [桌面端补测](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml) 直接读取 dist 中的发布包并核对源码，在 Windows 和 macOS 临时配置中加载，检测默认无站点权限、无动态脚本等初始状态，并运行模拟页面和弹窗用例。结果写入 out/desktop.json。仅测试工具需要联网安装依赖或访问练习站，所有测试文件都排除在扩展 ZIP 之外。
 
