@@ -70,13 +70,27 @@ def test_action(ctx, popup, grant_site):
           return [d.getElementById('host').textContent === 'action.example.test',
                   ['login','renew'].every(id => !d.getElementById(id).disabled)];
         }}""")
-        popup.evaluate(f"() => ({view})().document.getElementById('login').click()")
+        # permissions.request requires a real user gesture in the action view.
+        # DOM click() from the separate test tab does not activate that view.
+        popup.evaluate(f"() => ({view})().document.getElementById('login').focus()")
+        popup.wait_for_function(f"""() => {{
+          const d = ({view})()?.document;
+          return d?.hasFocus() && d.activeElement?.id === 'login';
+        }}""",polling=80)
+        subprocess.run(['xdotool','key','space'],check=True)
         popup.wait_for_function(f"""() => ({view})()?.document
           .querySelector('#login[aria-checked="true"]:enabled')""",polling=80)
         checks['saved'] = popup.evaluate("""async origin =>
             (await chrome.storage.local.get('sites')).sites?.[origin]?.login === true""",origin)
     except Exception as exc:
         print('Action popup',type(exc).__name__, str(exc).splitlines()[0][:150])
+        print('Action state',popup.evaluate(f"""async origin => {{
+            const d = ({view})()?.document;
+            return {{view:!!d, focus:d?.hasFocus(), active:d?.activeElement?.id,
+                mode:d?.getElementById('state')?.dataset.mode, hint:d?.getElementById('hint')?.textContent,
+                error:d?.getElementById('error')?.textContent, disabled:d?.getElementById('login')?.disabled,
+                stored:(await chrome.storage.local.get('sites')).sites?.[origin]?.login === true}};
+        }}""",origin))
     finally:
         popup.evaluate(f"() => ({view})()?.close()")
         page.close()
