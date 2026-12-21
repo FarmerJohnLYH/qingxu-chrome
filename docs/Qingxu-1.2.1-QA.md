@@ -1,4 +1,4 @@
-# 轻续 1.2.1 全站试用版 · 登录延迟回归
+# 轻续 1.2.1 · 登录延迟回归
 
 2026 年 12 月 21 日 · [安装包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/a9096217c02242165cadff3d07268b4ac0d1ae96/dist/Qingxu-1.2.1.zip) · [默认值与测试代码](https://github.com/FarmerJohnLYH/qingxu-chrome/commit/a9096217c02242165cadff3d07268b4ac0d1ae96)
 
