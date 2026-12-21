@@ -95,8 +95,14 @@ async function read(run) {
   try { return await bounded(run(), 1200); }
   catch { return bounded(run(), 1500); }
 }
+const protectionHint = 'Chrome 未能保护本机设置，自动操作已停止。请重试或重新加载扩展。';
+async function request(msg) {
+  const reply = await chrome.runtime.sendMessage(msg);
+  if (reply?.reason === 'storage-protection') throw Error('storage-protection');
+  return reply;
+}
 async function loadSites() {
-  const reply = await chrome.runtime.sendMessage({op:'list'});
+  const reply = await request({op:'list'});
   if (!reply?.ok || !Array.isArray(reply.rows)) throw Error();
   return reply.rows;
 }
@@ -126,9 +132,11 @@ async function apply(msg, permission) {
     if (permission && !await chrome.permissions.request({origins:[permission]})) {
       error('未获得本站权限，设置没有改变。'); return;
     }
-    if (!(await bounded(chrome.runtime.sendMessage(msg), 4000))?.ok) throw Error();
+    if (!(await bounded(request(msg), 4000))?.ok) throw Error();
     await reload();
-  } catch { unavailable('无法确认是否已保存，请重新检查网站设置。'); }
+  } catch (err) {
+    unavailable(err?.message === 'storage-protection' ? protectionHint : '无法确认是否已保存，请重新检查网站设置。');
+  }
   finally {
     busy = false;
     if (ready) draw();
@@ -188,8 +196,9 @@ async function start() {
     }
     $('hint').textContent = '正在读取本机设置';
     await reload();
-  } catch {
-    unavailable(origin ? '本机设置暂时不可用，请重试。' : '标签页没有就绪，请等网页加载后重试。');
+  } catch (err) {
+    unavailable(err?.message === 'storage-protection' ? protectionHint :
+      origin ? '后台未能读取设置，请重试或在扩展程序中重新加载轻续。' : '标签页没有就绪，请等网页加载后重试。');
   } finally {
     busy = false;
     $('sites').disabled = false;

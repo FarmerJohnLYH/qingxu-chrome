@@ -7,6 +7,12 @@ const root=path.resolve(__dirname,'../extension');
 const read=(file)=>fs.readFileSync(path.join(root,file),'utf8');
 const manifest=JSON.parse(read('manifest.json'));
 const code=['worker.js','content.js','popup.js'].map(read).join('\n');
+test('only the worker accesses storage, including on legacy Chrome',()=>{
+  for (const file of ['content.js','popup.js']) {
+    assert.doesNotMatch(read(file),/\bstorage\s*(?:\.|\[)|\[['"]storage['"]\]/);
+  }
+  assert.doesNotMatch(read('worker.js'),/TRUSTED_AND_UNTRUSTED_CONTEXTS|session\.setAccessLevel/);
+});
 test('MV3: exact permissions and no permanent hosts, global script, or public entry point',()=>{
   assert.equal(manifest.manifest_version,3);
   assert.deepEqual(manifest.permissions.sort(),['activeTab','scripting','storage']);

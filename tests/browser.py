@@ -50,7 +50,7 @@ def grant(popup, origin):
         popup.wait_for_timeout(450)
     return popup.evaluate("window.grant===true")
 
-def activate_from_action(page, popup, origin):
+def activate_from_action(page, popup, origin, both=False):
     """Enable login from the installed toolbar popup on the prefilled tab."""
     checks = {'grant':False,'opened':False,'site':False,'switches':False,'saved':False}
     view = "() => chrome.extension.getViews({type:'popup'})[0]"
@@ -68,16 +68,19 @@ def activate_from_action(page, popup, origin):
         }}""",origin)
         # permissions.request requires a real user gesture in the action view.
         # DOM click() from the separate test tab does not activate that view.
-        popup.evaluate(f"() => ({view})().document.getElementById('login').focus()")
-        popup.wait_for_function(f"""() => {{
-          const d = ({view})()?.document;
-          return d?.hasFocus() && d.activeElement?.id === 'login';
-        }}""",polling=80)
-        subprocess.run(['xdotool','key','space'],check=True)
-        popup.wait_for_function(f"""() => ({view})()?.document
-          .querySelector('#login[aria-checked="true"]:enabled')""",polling=80)
-        checks['saved'] = popup.evaluate("""async origin =>
-            (await chrome.storage.local.get('sites')).sites?.[origin]?.login === true""",origin)
+        for key in (['login','renew'] if both else ['login']):
+            popup.evaluate(f"key => ({view})().document.getElementById(key).focus()",key)
+            popup.wait_for_function(f"""key => {{
+              const d = ({view})()?.document;
+              return d?.hasFocus() && d.activeElement?.id === key;
+            }}""",arg=key,polling=80)
+            subprocess.run(['xdotool','key','space'],check=True)
+            popup.wait_for_function(f"""key => ({view})()?.document
+              .querySelector('#' + key + '[aria-checked="true"]:enabled')""",arg=key,polling=80)
+        checks['saved'] = popup.evaluate("""async ([origin,both]) => {
+            const saved = (await chrome.storage.local.get('sites')).sites?.[origin];
+            return saved?.login === true && saved?.renew === both;
+        }""",[origin,both])
     except Exception as exc:
         print('Action popup',type(exc).__name__, str(exc).splitlines()[0][:150])
         print('Action state',popup.evaluate(f"""async origin => {{
@@ -90,6 +93,25 @@ def activate_from_action(page, popup, origin):
     finally:
         popup.evaluate(f"() => ({view})()?.close()")
     return checks
+
+def job_parameters(ctx, popup):
+    """Non-login job view: settings must still work without acting on the page."""
+    origin = 'https://build.example.test'
+    page = ctx.new_page()
+    page.route('**/*',lambda r: r.fulfill(content_type='text/html',
+        body='<title>Build parameters</title><h1>Parameters</h1><button>Build</button>'))
+    try:
+        page.goto(origin + '/job/example/42/parameters/')
+        result = activate_from_action(page,popup,origin,both=True)
+        result['listed'] = popup.evaluate("""async origin => {
+            const reply = await chrome.runtime.sendMessage({op:'list'});
+            return reply?.ok === true && reply.rows.some(r =>
+                r.origin === origin && r.login && r.renew && !r.paused);
+        }""",origin)
+        return result
+    finally:
+        page.close()
+        popup.evaluate("origin => chrome.runtime.sendMessage({op:'remove',origin})",origin)
 
 def main(ctx):
     ctx.set_default_timeout(5000)
@@ -119,6 +141,16 @@ def main(ctx):
     popup = ctx.new_page()
     popup.goto(popup_url)
     popup.bring_to_front()
+    popup.locator('#state[data-mode="off"]').wait_for()
+    assert popup.locator('#retry').is_hidden()
+    record('storage',popup.evaluate("""async () => {
+      const reply = await chrome.runtime.sendMessage({op:'list'});
+      return {local_protection:typeof chrome.storage.local.setAccessLevel,
+              worker_ok:reply?.ok === true && Array.isArray(reply.rows) && !reply.rows.length};
+    }"""))
+    assert results['storage']['worker_ok']
+    if os.environ.get('SUITE') == 'chrome139':
+        assert ctx.browser.version.startswith("139.") and results['storage']['local_protection']=='undefined'
     record('no-grants',popup.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"))
     from sites import test_site, SITES
     from session_e2e import run
@@ -150,6 +182,7 @@ def main(ctx):
     record('saved',len(ready))
     manager.close()
     if not public:
+        record('job_parameters',job_parameters(ctx,popup))
         def enable_from_toolbar(page, origin):
             checks = activate_from_action(page, popup, origin)
             record('action', checks)
@@ -161,6 +194,7 @@ def main(ctx):
         record(demo[0],test_site(ctx,demo,enable))
     assert not results['failures'] and results['no-grants']
     if not public:
+        assert all(results['job_parameters'].values())
         assert all(results['action'].values()) and all(results['gerrit'].values())
         assert all(results['session'].values()) and all(results['popup'].values()) and all(results['risk'].values())
         assert all(results[d[0]].get('no_repeat') for d in ready)

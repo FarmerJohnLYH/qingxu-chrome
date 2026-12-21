@@ -14,6 +14,8 @@ CONTROL = "login_positive_control"
 # Vary one independent signal at a time. Every submit button still says 登录.
 # Each tuple contains case name, document path, form action, optional metadata.
 CASES = (
+    ("job_parameters_not_login", "/job/example/42/parameters/", "/login", {}),
+    ("build_action_not_login", "/login?sample=10", "/job/example/buildWithParameters", {}),
     ("payment_page", "/payments/confirm", "/login", {}),
     ("account_deletion_page", "/account/delete", "/login", {}),
     ("transfer_action", "/login?sample=1", "/api/transfer", {}),

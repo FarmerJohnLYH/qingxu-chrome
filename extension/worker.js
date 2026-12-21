@@ -10,7 +10,27 @@ function serial(work) {
   chain = result.catch(() => {});
   return result;
 }
-const locked = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
+// Chrome 120–139 has setAccessLevel on session, but not on local. Missing
+// support must not abort worker registration. Keep session at its trusted
+// default and restrict local whenever the browser implements the method.
+let protection;
+async function protectLocal() {
+  const local = chrome.storage.local;
+  if (typeof local.setAccessLevel === 'function') {
+    await local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
+  }
+  return true;
+}
+function storageReady() {
+  // Share one attempt. A rejected or throwing method is a real error, not
+  // the legacy API shape. Deny this request and let a later request retry.
+  protection ??= protectLocal().catch(() => {
+    protection = undefined;
+    return false;
+  });
+  return protection;
+}
+const protectionFailed = () => ({ok:false, reason:'storage-protection'});
 const denied = () => ({ok: false});
 const getSites = async () => (await chrome.storage.local.get('sites')).sites ?? {};
 // Accept only explicit integer seconds. Legacy sites and malformed settings
@@ -104,7 +124,7 @@ function refreshTabs(origin, enabled) {
   }).catch(() => {});
 }
 async function repair() {
-  await locked;
+  if (!await storageReady()) return;
   const sites = await getSites();
   for (const o of Object.keys(sites)) {
     if (site(o) !== o || !(await permitted(o))) {
@@ -167,11 +187,13 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // A snapshot must not wait for unrelated content-script requests. Respect
   // an earlier startup or permission repair before showing the saved sites.
   if (sender.url === POPUP && msg.op === 'list') {
-    Promise.all([locked, repairing]).then(() => control(msg)).then(reply, () => reply(denied()));
+    Promise.all([storageReady(), repairing])
+      .then(([ready]) => ready ? control(msg) : protectionFailed())
+      .then(reply, () => reply(denied()));
     return true;
   }
   serial(async () => {
-    await locked;
+    if (!await storageReady()) return sender.url === POPUP ? protectionFailed() : denied();
     if (sender.url === POPUP) return control(msg);
     return content(msg, sender);
   }).then(reply, () => reply(denied()));
@@ -181,3 +203,5 @@ const sync = () => { repairing = serial(repair).catch(() => {}); };
 chrome.runtime.onInstalled.addListener(sync);
 chrome.runtime.onStartup.addListener(sync);
 chrome.permissions.onRemoved.addListener(sync);
+// Register all listeners synchronously before invoking optional APIs.
+void storageReady();

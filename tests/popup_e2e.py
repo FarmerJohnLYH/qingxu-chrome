@@ -24,6 +24,7 @@ async function call(op, run) {
   const count = ++probe[op];
   if (op !== operation || probe.healthy || (failure === 'once' && count > 1)) return run();
   if (failure === 'reject') throw Error('simulated API rejection');
+  if (failure === 'protection') return {ok:false, reason:'storage-protection'};
   if (op === 'query') return hold([{id:9, url:'https://stale.example.test'}]);
   if (op === 'list') return hold({ok:true, rows:[{origin:originTest, login:true, renew:true}]});
   // The worker committed this write. Only its acknowledgement is delayed.
@@ -122,6 +123,8 @@ def run(context, preview_dir):
             expected = [2, 1, 0, 0] if tab else [1, 2, 0, 0]
         else:
             if not safe_error(frame) or counts(frame) != ([2, 0, 0, 0] if tab else [1, 2, 0, 0]):
+                return False
+            if failure == "protection" and "保护本机设置" not in frame.locator("#hint").inner_text():
                 return False
             frame.evaluate("probe.healthy = true")
             frame.locator("#retry").click()
@@ -369,6 +372,7 @@ def run(context, preview_dir):
 
     cases = {
         "popup_first_use_opt_in": first_use,
+        "popup_storage_protection_retry": lambda: read_fault("list", "protection"),
         "popup_tab_retry_ignores_late_reply": lambda: read_fault("query", "once"),
         "popup_list_retry_ignores_late_reply": lambda: read_fault("list", "once"),
         "popup_tab_timeout_manual_retry": lambda: read_fault("query", "stall"),

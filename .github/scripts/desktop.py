@@ -17,19 +17,20 @@ sys.path.insert(0, str(ROOT / "tests"))
 import popup_e2e
 
 
-def chrome_for_testing(tmp):
+def chrome_for_testing(tmp, *, minimum=False):
     machine = platform.machine().lower()
     key = {"Windows": "win64", "Darwin": "mac-arm64" if machine in ("arm64", "aarch64")
            else "mac-x64", "Linux": "linux64"}[platform.system()]
-    index = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
-    with urllib.request.urlopen(index, timeout=45) as response:
-        release = json.load(response)["channels"]["Stable"]
-    url = next(row["url"] for row in release["downloads"]["chrome"] if row["platform"] == key)
-    expected = f"https://storage.googleapis.com/chrome-for-testing-public/{release['version']}/{key}/chrome-{key}.zip"
-    if url != expected:
-        raise ValueError("Unexpected Chrome for Testing download URL")
+    version = "120.0.6099.109"
+    if not minimum:
+        index = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
+        with urllib.request.urlopen(index, timeout=45) as response:
+            version = json.load(response)["channels"]["Stable"]["version"]
+    if len(version.split(".")) != 4 or not all(n.isdecimal() for n in version.split(".")):
+        raise ValueError("Unexpected Chrome for Testing version")
+    url = f"https://storage.googleapis.com/chrome-for-testing-public/{version}/{key}/chrome-{key}.zip"
     archive = tmp / "chrome.zip"
-    print("Chrome for Testing", key, release["version"])
+    print("Chrome for Testing", key, version)
     with urllib.request.urlopen(url, timeout=120) as response, archive.open("wb") as output:
         shutil.copyfileobj(response, output)
     chrome = tmp / ("chrome-" + key)
@@ -67,15 +68,23 @@ def prepare(tmp, output):
     return ext
 
 
-def installed_checks(ctx, version):
+def installed_checks(ctx, out):
     workers = ctx.service_workers
     worker = workers[0] if workers else ctx.wait_for_event("serviceworker", timeout=15000)
     assert worker.url.startswith("chrome-extension://") and worker.url.endswith("/worker.js")
     page = ctx.new_page()
+    page.bring_to_front()
     page.goto(worker.url.removesuffix("worker.js") + "popup.html")
     page.locator("#state[data-mode]").wait_for()
+    out["local_set_access_level"] = worker.evaluate("typeof chrome.storage.local.setAccessLevel")
     checks = {
-        "version": page.evaluate("chrome.runtime.getManifest().version") == version,
+        "worker_list": page.evaluate("""async () => {
+            const r = await chrome.runtime.sendMessage({op:'list'});
+            return r?.ok === true && Array.isArray(r.rows) && !r.rows.length;
+        }"""),
+        "popup_ready": page.locator("#state").get_attribute("data-mode") == "off",
+        "retry_hidden": page.locator("#retry").is_hidden(),
+        "version": page.evaluate("chrome.runtime.getManifest().version") == out["version"],
         "no_host_grants": page.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"),
         "no_registered_scripts": page.evaluate("async()=>!(await chrome.scripting.getRegisteredContentScripts()).length"),
         "unavailable_disabled": all(page.locator("#" + k).is_disabled() for k in ("login", "renew", "delay")),
@@ -85,9 +94,70 @@ def installed_checks(ctx, version):
     checks["empty_site_list"] = page.locator("#manage").is_visible() and not page.locator("#list .item").count()
     page.locator("#home").click()
     page.locator("#about").click()
-    checks["privacy"] = page.locator("#privacy").is_visible() and version in page.locator("#version").inner_text()
+    checks["privacy"] = page.locator("#privacy").is_visible() and out["version"] in page.locator("#version").inner_text()
     page.close()
     return checks
+
+
+def launch(pw, profile, exe, ext):
+    return pw.chromium.launch_persistent_context(
+        str(profile), executable_path=str(exe), headless=False,
+        ignore_default_args=["--disable-extensions"],
+        args=["--headless=new", "--lang=en-US", "--no-first-run",
+              f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+
+
+def minimum_checks(pw, tmp, ext, out):
+    """Run the unmodified release twice on Chrome 120, with no host access."""
+    tmp.mkdir()
+    exe = chrome_for_testing(tmp, minimum=True)
+    checks = out["minimum"] = {}
+    for phase in ("install", "restart"):
+        ctx = launch(pw, tmp / "profile", exe, ext)
+        try:
+            ctx.set_default_timeout(8000)
+            assert ctx.browser.version == "120.0.6099.109"
+            if phase == "install":
+                worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+                popup_url = worker.url.removesuffix("worker.js") + "popup.html"
+                out["minimum_local_set_access_level"] = worker.evaluate("typeof chrome.storage.local.setAccessLevel")
+                assert out["minimum_local_set_access_level"] == "undefined"
+            page = ctx.new_page()
+            page.bring_to_front()
+            # Reuse the saved extension URL on restart so opening the UI can wake an idle worker.
+            page.goto(popup_url)
+            page.locator("#state[data-mode]").wait_for()
+            result = checks[phase] = {
+                "api_absent": page.evaluate("typeof chrome.storage.local.setAccessLevel !== 'function'"),
+                "popup_ready": page.locator("#state").get_attribute("data-mode") == "off",
+                "retry_hidden": page.locator("#retry").is_hidden(),
+                "version": page.evaluate("chrome.runtime.getManifest().version") == out["version"],
+            }
+            # Chrome 120 does not allow openPopup() for unpacked extensions.
+            # Exercise the real popup -> worker protocol with a foreground HTTPS tab.
+            tab = ctx.new_page()
+            tab.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<h1>Fixture</h1>"))
+            tab.goto("https://build.example.test/job/fixture/parameters/")
+            tab.bring_to_front()
+            result.update(page.evaluate("""async () => {
+                const send = msg => chrome.runtime.sendMessage(msg);
+                const [t] = await chrome.tabs.query({active:true,currentWindow:true});
+                const denied = await send({op:'set', origin:'https://build.example.test',
+                    tabId:t.id, login:true, renew:true, delay:0});
+                const reply = await send({op:'list'});
+                return {
+                    foreground: t.id !== (await chrome.tabs.getCurrent()).id,
+                    denied: denied?.ok === false,
+                    empty_list: reply?.ok === true && Array.isArray(reply.rows) && !reply.rows.length,
+                    no_grants: !(await chrome.permissions.getAll()).origins.length,
+                    no_scripts: !(await chrome.scripting.getRegisteredContentScripts()).length,
+                    no_config: !Object.keys((await chrome.storage.local.get('sites')).sites || {}).length
+                };
+            }"""))
+            print("MINIMUM", ctx.browser.version, phase, result)
+            assert all(result.values())
+        finally:
+            ctx.close()
 
 
 def main(out):
@@ -95,15 +165,11 @@ def main(out):
         tmp = Path(workspace)
         ext = prepare(tmp, out)
         exe = chrome_for_testing(tmp)
-        ctx = pw.chromium.launch_persistent_context(
-            str(tmp / "profile"), executable_path=str(exe), headless=False,
-            ignore_default_args=["--disable-extensions"],
-            args=["--headless=new", "--lang=en-US", "--no-first-run",
-                  f"--disable-extensions-except={ext}", f"--load-extension={ext}"])
+        ctx = launch(pw, tmp / "profile", exe, ext)
         try:
             ctx.set_default_timeout(9000)
             out["chrome"] = ctx.browser.version
-            out["installed"] = installed_checks(ctx, out["version"])
+            out["installed"] = installed_checks(ctx, out)
             page = ctx.pages[0]
             page.goto((tmp / "dom/dom.html").as_uri())
             page.locator("#run").click()
@@ -116,6 +182,8 @@ def main(out):
             assert all(out["installed"].values()) and len(out["popup"]) >= 20 and all(out["popup"].values())
         finally:
             ctx.close()
+        if platform.system() == "Windows":
+            minimum_checks(pw, tmp / "minimum", ext, out)
 
 
 if __name__ == "__main__":

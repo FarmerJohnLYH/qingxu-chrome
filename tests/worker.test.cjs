@@ -46,7 +46,7 @@ function area(initial = {}) {
   };
 }
 
-function fixture({ sites = { [SITE]: enabled }, granted = Object.keys(sites) } = {}) {
+function fixture({ sites = { [SITE]: enabled }, granted = Object.keys(sites), prepareLocal } = {}) {
   const origins = new Set(granted.map(s => 'https://' + new URL(s).hostname + '/*'));
   const tabs = new Map();
   const win = { id: 1, focused: true, type: 'normal' };
@@ -89,6 +89,8 @@ function fixture({ sites = { [SITE]: enabled }, granted = Object.keys(sites) } =
     },
     action: { async setBadgeText() {}, async setBadgeBackgroundColor() {}, async setTitle() {} }
   };
+  // Browser API shape must be in place before the worker's top-level code runs.
+  prepareLocal?.(chrome.storage.local);
   const context = {
     chrome, console, URL, URLSearchParams, TextEncoder, TextDecoder, setTimeout, clearTimeout,
     crypto: webcrypto, structuredClone, btoa, atob
@@ -298,6 +300,102 @@ function restartWorker(f, clock = { now: 1_800_000_000_000 }) {
   };
   context.importScripts('worker.js');
   return clock;
+}
+
+for (const shape of ['missing', 'non-callable']) {
+  test('local.setAccessLevel ' + shape + ': popup and guarded actions survive install and restart', async () => {
+    const f = fixture({sites:{}, prepareLocal(local) {
+      if (shape === 'missing') delete local.setAccessLevel;
+      else local.setAccessLevel = {};
+    }});
+    const list = async () => {
+      const reply = await f.send({op:'list'}, pop);
+      assert.equal(reply.ok, true);
+      return reply.rows;
+    };
+    f.chrome.runtime.onInstalled.emit({reason:'install'});
+    assert.deepEqual(await list(), []);
+    const page = f.sender();
+    const settings = {...enabled, delay:0};
+    assert.equal((await f.send({...SET, ...settings}, pop)).ok, false);
+    f.origins.add(SITE+'/*');
+    assert.equal((await f.send({...SET, ...settings}, pop)).ok, true);
+    assert.deepEqual(await list(), [{origin:SITE, ...settings, paused:false}]);
+    assert.equal((await f.send({op:'list'}, page)).ok, false);
+    for (const action of [CLAIM, RENEW]) assert.equal((await f.send(action, page)).ok, true);
+    assert.equal((await f.send({op:'logout'}, page)).ok, true);
+
+    const clock = restartWorker(f, {now:Date.now()});
+    f.chrome.runtime.onStartup.emit();
+    assert.deepEqual(await list(), [{origin:SITE, ...settings, paused:true}]);
+    const next = f.sender();
+    assert.deepEqual(await f.send(STATUS, next), {ok:true, ...settings, paused:true});
+    assert.equal((await f.send({op:'resume', origin:SITE}, pop)).ok, true);
+    for (const action of [CLAIM, RENEW]) assert.equal((await f.send(action, next)).ok, false);
+    clock.now += 120000;
+    for (const action of [CLAIM, RENEW]) assert.equal((await f.send(action, next)).ok, true);
+
+    f.origins.clear();
+    f.chrome.permissions.onRemoved.emit({origins:[SITE+'/*']});
+    assert.deepEqual(await list(), []);
+    assert.deepEqual(await f.chrome.storage.session.get(), {});
+    for (const action of [CLAIM, RENEW]) assert.equal((await f.send(action, next)).ok, false);
+  });
+}
+
+test('local.setAccessLevel supported: request TRUSTED_CONTEXTS on both worker starts', async () => {
+  const calls = [];
+  const gate = Promise.withResolvers();
+  const f = fixture({prepareLocal(local) {
+    local.setAccessLevel = async function(options) {
+      assert.equal(this, local);
+      calls.push(structuredClone(options));
+      await gate.promise;
+    };
+  }});
+  // Register listeners synchronously, but do not expose settings or grant an
+  // action while the browser is still applying the access restriction.
+  let replies = 0;
+  const pending = [f.send({op:'list'}, pop), f.send(CLAIM)].map(p => p.then(r => {replies++; return r;}));
+  await new Promise(setImmediate);
+  const early = replies;
+  gate.resolve();
+  assert.deepEqual((await Promise.all(pending)).map(r => r.ok), [true, true]);
+  assert.equal(early, 0);
+  restartWorker(f);
+  assert.equal((await f.send(STATUS)).ok, true);
+  assert.deepEqual(calls, [{accessLevel:'TRUSTED_CONTEXTS'}, {accessLevel:'TRUSTED_CONTEXTS'}]);
+});
+
+for (const failure of ['throws', 'rejects']) {
+  test('local.setAccessLevel ' + failure + ': reject actions until protection recovers without replay', async () => {
+    let unavailable = true;
+    const f = fixture({prepareLocal(local) {
+      local.setAccessLevel = () => {
+        if (!unavailable) return Promise.resolve();
+        const err = Error('simulated protection failure');
+        if (failure === 'throws') throw err;
+        return Promise.reject(err);
+      };
+    }});
+    // Let an early rejection surface even when no popup has yet connected.
+    await new Promise(setImmediate);
+    const page = f.sender();
+    let injections = 0;
+    f.chrome.scripting.executeScript = async () => { injections++; };
+    for (const msg of [{op:'list'}, SET]) {
+      assert.deepEqual(await f.send(msg, pop), {ok:false, reason:'storage-protection'});
+    }
+    for (const msg of [STATUS, CLAIM, RENEW]) {
+      assert.deepEqual(await f.send(msg, page), {ok:false});
+    }
+    unavailable = false;
+    assert.deepEqual((await f.send({op:'list'}, pop)).rows, [{origin:SITE, ...enabled, delay:3, paused:false}]);
+    assert.equal(injections, 0);
+    assert.deepEqual(await f.chrome.storage.local.get(), {sites:{[SITE]:enabled}});
+    assert.deepEqual(await f.chrome.storage.session.get(), {});
+    assert.equal((await f.send(CLAIM, page)).ok, true);
+  });
 }
 
 for (const [action, duration] of [[CLAIM, 120000], [RENEW, 60000]]) {
