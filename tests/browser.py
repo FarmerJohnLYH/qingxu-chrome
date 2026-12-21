@@ -50,26 +50,22 @@ def grant(popup, origin):
         popup.wait_for_timeout(450)
     return popup.evaluate("window.grant===true")
 
-def test_action(ctx, popup, grant_site):
-    """Open the installed action popup over a real HTTPS tab, not a preview."""
-    origin = 'https://action.example.test'
-    page = ctx.new_page()
+def activate_from_action(page, popup, origin):
+    """Enable login from the installed toolbar popup on the prefilled tab."""
     checks = {'grant':False,'opened':False,'site':False,'switches':False,'saved':False}
     view = "() => chrome.extension.getViews({type:'popup'})[0]"
-    page.route('**/*', lambda r: r.fulfill(content_type='text/html', body='<h1>Fixture</h1>'))
     try:
-        page.goto(origin+'/login/')
-        checks['grant'] = grant_site(popup,origin)
+        checks['grant'] = grant(popup,origin)
         if not checks['grant']: return checks
         page.bring_to_front()
         popup.evaluate("async () => {await chrome.action.openPopup()}")
         popup.wait_for_function(f"() => ({view})()?.document.querySelector('#state[data-mode]')",polling=80)
         checks['opened'] = True
-        checks['site'],checks['switches'] = popup.evaluate(f"""() => {{
+        checks['site'],checks['switches'] = popup.evaluate(f"""origin => {{
           const d = ({view})().document;
-          return [d.getElementById('host').textContent === 'action.example.test',
+          return [d.getElementById('host').textContent === new URL(origin).host,
                   ['login','renew'].every(id => !d.getElementById(id).disabled)];
-        }}""")
+        }}""",origin)
         # permissions.request requires a real user gesture in the action view.
         # DOM click() from the separate test tab does not activate that view.
         popup.evaluate(f"() => ({view})().document.getElementById('login').focus()")
@@ -93,8 +89,6 @@ def test_action(ctx, popup, grant_site):
         }}""",origin))
     finally:
         popup.evaluate(f"() => ({view})()?.close()")
-        page.close()
-        popup.evaluate("origin => chrome.runtime.sendMessage({op:'remove',origin})",origin)
     return checks
 
 def main(ctx):
@@ -156,8 +150,11 @@ def main(ctx):
     record('saved',len(ready))
     manager.close()
     if not public:
-        record('action',test_action(ctx,popup,grant))
-        record('gerrit',gerrit_e2e.run(ctx,popup,enable))
+        def enable_from_toolbar(page, origin):
+            checks = activate_from_action(page, popup, origin)
+            record('action', checks)
+            return all(checks.values())
+        record('gerrit',gerrit_e2e.run(ctx,popup,enable,enable_from_toolbar))
         record('session',run(ctx,popup,enable))
         record('risk',danger_e2e.run(ctx,popup,enable))
     for demo in ready:

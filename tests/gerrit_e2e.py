@@ -28,12 +28,18 @@ FORM = """<!doctype html><html lang="en">
 <script>
 const user = document.querySelector('#f_user'), pass = document.querySelector('#f_pass');
 user.focus();
+// Assert a committed pair even on the negative control. An empty preview
+// alone must not pass the test that checks rejection of a login error.
+function committedPair() {
+  try {
+    user.required = pass.required = true;
+    return user.matches(':autofill:valid') && pass.matches(':autofill:valid');
+  } finally {
+    user.required = pass.required = false;
+  }
+}
 document.querySelector('#login_form').onsubmit = event => {
-  // A Chrome preview may look autofilled but still have empty controls.
-  // Check native validity only AFTER the extension decided to submit.
-  user.required = pass.required = true;
-  const valid = user.matches(':autofill:valid') && pass.matches(':autofill:valid');
-  user.required = pass.required = false;
+  const valid = committedPair();
   document.querySelector('#b_signin').disabled = true;
   if (!valid || event.submitter !== document.querySelector('#b_signin')) {
     document.body.dataset.rejected = 'true';
@@ -44,7 +50,7 @@ document.querySelector('#login_form').onsubmit = event => {
 </script></body></html>"""
 
 
-def run(ctx, popup, enable):
+def run(ctx, popup, enable, enable_from_toolbar):
     checks = dict.fromkeys((
         "prefilled_before_grant", "enabled", "switched_to_popup",
         "same_path_post", "no_repeat", "error_blocks_retry",
@@ -86,7 +92,7 @@ def run(ctx, popup, enable):
         page.keyboard.press("Tab")  # Let Chrome commit a preview without pressing Sign In.
         page.wait_for_function("""() => document.hasFocus() && !document.hidden &&
           !!document.querySelector('#f_user:autofill') && !!document.querySelector('#f_pass:autofill')""")
-        return response.status == 401
+        return response.status == 401 and page.evaluate('committedPair()')
 
     def quiet():
         return page.evaluate("""() => !!document.querySelector('#b_signin:enabled') &&
@@ -100,11 +106,11 @@ def run(ctx, popup, enable):
     try:
         checks["prefilled_before_grant"] = visit() and quiet() and posts == 0
         phase = "enable"
-        checks["enabled"] = bool(enable(page, ORIGIN, login=True, renew=False, delay=1))
+        checks["enabled"] = bool(enable_from_toolbar(page, ORIGIN))
         if not checks["enabled"]:
             return checks
         # Playwright may emulate document focus in both tabs. Verify Chrome's
-        # active tab and return before the 1-second login delay elapses.
+        # active tab and return before the default 3-second login delay elapses.
         popup.bring_to_front()
         page.wait_for_timeout(200)
         switched = popup.evaluate("async () => (await chrome.tabs.getCurrent()).active")
@@ -115,7 +121,7 @@ def run(ctx, popup, enable):
 
         phase = "cooldown"
         loaded = visit()
-        page.wait_for_timeout(2300)
+        page.wait_for_timeout(4200)
         checks["no_repeat"] = loaded and posts == 1 and quiet()
 
         # Reset the site via its normal controls so cooldown cannot mask a
