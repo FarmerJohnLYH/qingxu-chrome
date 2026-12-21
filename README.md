@@ -1,4 +1,4 @@
-# 轻续 1.1.0
+# 轻续 1.1.1
 
 [![回归测试](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/regression.yml)
 [![Windows 和 macOS](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml/badge.svg)](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/workflows/desktop.yml)
@@ -7,7 +7,29 @@
 
 Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 JavaScript、HTML 和 CSS，零运行依赖，无需安装 Node 或编译。
 
-**[从 Chrome 应用商店安装](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl)** · [GitHub Release](https://github.com/FarmerJohnLYH/qingxu-chrome/releases/tag/v1.1.0) · [下载 1.1.0 安装包](https://github.com/FarmerJohnLYH/qingxu-chrome/releases/download/v1.1.0/Qingxu-1.1.0.zip)
+**[1.1.1 本地测试包](https://raw.githubusercontent.com/FarmerJohnLYH/qingxu-chrome/92db4c15d45860f519e82754522d8b461565b745/dist/Qingxu-1.1.1.zip)** · [Chrome 应用商店](https://chromewebstore.google.com/detail/bplfkcihcpekdoinmlchhdkbfbifdofl) · [GitHub Releases](https://github.com/FarmerJohnLYH/qingxu-chrome/releases)
+
+请在 `chrome://extensions` 核对实际版本。商店版和解压版请只启用一个，避免重复提交。
+
+## 1.1.1 修复
+
+- 当前网站不再等其他标签页完成脚本注入或回应。读取失败会自动重试一次，再失败可点「重新检查」。保存超时后可手动重新读取状态，不会重复发送开关操作。
+- 支持 Chrome 先填好、用户再启用扩展的经典 Gerrit LDAP 登录页。只有标准四控件、同一地址的 HTTPS 登录 POST、两个原生自动填充标记及浏览器非空校验都满足时才会尝试。出现登录错误、额外验证或手动编辑时请自行处理。
+- 开启「自动登录」后请关掉弹窗，让网页回到前台。若 Chrome 只展示填充预览，按一次 Tab 或从 Chrome 的下拉框中选择账号。无需向轻续提供密码。
+
+### 本次回归
+
+| 环境 | 验证结果 |
+| --- | --- |
+| [Chrome 稳定版和 Beta，Linux](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50712174315) | 已安装的工具栏弹窗 5 项、Gerrit 8 项、会话 16 项、风险与取消 14 项通过。两种本地登录表单各提交一次，冷却期内没有重复提交。 |
+| [Windows x64 和 macOS ARM64](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50711304137) | 每个平台通过 7 项安装检查、271 项模拟表单检查和 27 项模拟弹窗检查。无头运行，未在这两个系统上测试原生密码填充。 |
+| [公开练习站](https://github.com/FarmerJohnLYH/qingxu-chrome/actions/runs/50712174315) | 3 站按一次 Tab 后各登录一次，1 站带有新密码标记，被拦截且未发送表单。 |
+
+Gerrit 用例使用临时 Chrome 配置和虚构账号，拦截测试域名的全部请求。登录页模拟 HTTP 401 与同路径 POST，按一次 Tab 确认 Chrome 填充，然后授权测试主机。在工具栏弹窗启用自动登录后，程序检查原页面上的提交次数、冷却和错误页。未连接任何企业内网。
+
+ZIP 的 SHA-256 为 `c7d121923419cdfb25942c10f0a7c7f7dc071af907ac56fb7bc07be653eb49ad`。
+
+## 1.1.0 历史测试
 
 [一图看回归结果](docs/Qingxu-1.1.0-QA.png) · [延迟设置三方案](docs/Qingxu-1.1.0-Review.jpg) · [隐私政策](https://qingxu-chrome-privacy.farmerjohnlyh.chatgpt.site/)
 
@@ -46,7 +68,7 @@ Chrome 120 及以上版本的 Manifest V3 扩展。源码就是实际发布的 J
 
 ## 触发范围
 
-- 自动登录仅在顶层、前台且窗口获得焦点时运行。只接受明确登录按钮、单一用户名和密码框、同源 HTTPS POST、无提交目标覆盖、表单校验通过的页面。两个字段都必须命中浏览器的自动填充状态，非必填项还需观察到可信的填充事件。扩展不能判断填充来自哪个密码库，也不能让 Chrome 强制填充。手动修改后本页停止自动提交。
+- 自动登录仅在顶层、前台且窗口获得焦点时运行。只接受明确登录按钮、单一用户名和密码框、同源 HTTPS POST、无提交目标覆盖、表单校验通过的页面。两个字段都必须命中浏览器的自动填充状态，非必填项通常还需观察到可信的填充事件。仅对上述经典 Gerrit 表单，错过事件时会临时添加 required 让浏览器检查非空，并在同一段同步代码内恢复原属性，不读取字段值。扩展不能判断填充来自哪个密码库，也不能让 Chrome 强制填充。手动修改后本页停止自动提交。
 - 要求页面是明确的登录入口、门户或首页，且目标路径属于可识别的登录端点。遇到敏感标题、改密或交易路由、未知隐藏参数、附加授权、表单动态转向时停止。网站自行编写的 JavaScript 和后端业务逻辑无法由表单外观完全识别。不支持的情况请手动登录。
 - 等待结束和后台许可返回后复核控件、提交目标、授权和前台状态。原生 requestSubmit 保留验证及网页提交事件。每份文档最多触发一次，同来源跨标签冷却 120 秒，不尝试猜测登录结果。遇到手动提交、识别到验证码、新密码、额外控件或可疑目标时停止。无法保证识别所有自定义认证步骤。
 - 保活需要可见的标准对话框、有明确到期提示、唯一明确的续期按钮，以及 5 分钟内该页发生过可信交互。每次提示最多确认一次，同来源冷却 60 秒。普通「确定」「继续」或含输入框的弹窗不会被确认。只触发网站现有操作，无定时网络请求、页面刷新或伪造活动。
