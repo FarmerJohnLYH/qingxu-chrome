@@ -1,0 +1,48 @@
+name: Native autofill timing
+on:
+  workflow_dispatch:
+  push:
+    branches: [trial/all-sites]
+    paths: ['.github/workflows/delay.yml', '.github/scripts/delay_bench.py']
+permissions:
+  contents: read
+jobs:
+  chrome:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [stable, beta, chrome139]
+    env:
+      SUITE: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Chrome for Testing
+        run: |
+          python3 -m pip install --quiet playwright==1.56.0 pillow
+          channel=Stable
+          if [[ "$SUITE" == beta ]]; then channel=Beta; fi
+          if [[ "$SUITE" == chrome139 ]]; then
+            # Last milestone without StorageArea.setAccessLevel on local.
+            # Use intercepted, synthetic pages only on this legacy browser.
+            url=https://storage.googleapis.com/chrome-for-testing-public/139.0.7258.154/linux64/chrome-linux64.zip
+          else
+            url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json | jq -r --arg channel "$channel" '.channels[$channel].downloads.chrome[] | select(.platform=="linux64") | .url')
+          fi
+          [[ "$url" == https://storage.googleapis.com/chrome-for-testing-public/* ]]
+          curl -fsSL --retry 2 "$url" -o "$RUNNER_TEMP/chrome.zip"
+          unzip -q "$RUNNER_TEMP/chrome.zip" -d "$RUNNER_TEMP"
+          echo "CFT=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
+          sudo apt-get install -y -qq xdotool tesseract-ocr fonts-noto-cjk >/dev/null || sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq xdotool tesseract-ocr fonts-noto-cjk >/dev/null
+      - name: Chrome with disposable profile
+        run: xvfb-run -a -s "-screen 0 1440x1050x24" python3 -u .github/scripts/delay_bench.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timing-${{ matrix.suite }}
+          path: out/bench.json
+          retention-days: 14
