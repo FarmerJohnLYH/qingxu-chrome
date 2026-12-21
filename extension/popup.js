@@ -25,7 +25,7 @@ const globalControls = {allLogin:'login',allRenew:'renew'};
 const delayInput = $('delay');
 let pendingDelay;
 function siteDelay(site) {
-  const seconds = site?.delay;
+  const seconds = site?.delay === undefined ? 1 : site.delay;
   return Number.isInteger(seconds) && seconds >= 0 && seconds <= 10 ? seconds : 3;
 }
 function showDelay(seconds) {

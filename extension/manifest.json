@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "轻续 · 自动登录与会话续期",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minimum_chrome_version": "120",
   "description": "按站点启用，或一次授权所有 HTTPS 网站。等 Chrome 自动填充后提交一次登录表单，或在使用期间确认网站的续期提示。设置仅存本机。",
   "permissions": [

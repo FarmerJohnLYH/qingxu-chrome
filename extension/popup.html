@@ -38,11 +38,11 @@
       <div id="delayRow" hidden>
         <div class="delay-title">
           <label for="delay">提交延迟</label>
-          <span id="delayAmount" aria-hidden="true">3 秒</span>
+          <span id="delayAmount" aria-hidden="true">1 秒</span>
         </div>
         <div class="delay-track">
           <span aria-hidden="true">0</span>
-          <input type="range" id="delay" min="0" max="10" step="1" value="3"
+          <input type="range" id="delay" min="0" max="10" step="1" value="1"
             aria-describedby="delayHint" disabled>
           <span aria-hidden="true">10 秒</span>
         </div>
@@ -62,7 +62,7 @@
     <div class="card" id="defaults">
       <button id="allLogin" class="row" role="switch" aria-checked="false" aria-labelledby="al1" aria-describedby="al2 scope" disabled>
         <span class="dot blue"><svg><use href="#key"/></svg></span>
-        <span class="copy"><strong id="al1">默认自动登录</strong><small id="al2">填好后等待 3 秒，期间可取消</small></span>
+        <span class="copy"><strong id="al1">默认自动登录</strong><small id="al2">填好后等待 1 秒，期间可取消</small></span>
         <span class="switch"></span>
       </button>
       <button id="allRenew" class="row" role="switch" aria-checked="false" aria-labelledby="ar1" aria-describedby="ar2 scope" disabled>
@@ -89,6 +89,6 @@
   <div id="error" role="alert" hidden></div>
   <footer>
     <button class="link" id="about"><svg><use href="#shield"/></svg>不读密码 · 仅存本机</button>
-    <span id="version" hidden>轻续 1.2.0</span>
+    <span id="version" hidden>轻续 1.2.1</span>
   </footer>
 </body></html>

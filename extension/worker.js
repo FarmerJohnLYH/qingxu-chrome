@@ -35,7 +35,8 @@ const denied = () => ({ok: false});
 const ALL = 'https://*/*';
 const hasAll = () => chrome.permissions.contains({origins:[ALL]});
 const enabled = policy => policy?.login === true || policy?.renew === true;
-const defaultRule = policy => enabled(policy) ? flags({...policy, delay:3}) : null;
+const DEFAULT_DELAY = 1;
+const defaultRule = policy => enabled(policy) ? flags({...policy, delay:DEFAULT_DELAY}) : null;
 async function settings() {
   const {sites = {}, overrides = {}, defaults} =
     await chrome.storage.local.get(['sites','overrides','defaults']);
@@ -48,12 +49,13 @@ function rule(cfg, origin) {
   if (cfg.defaults && Object.hasOwn(cfg.overrides, origin)) return cfg.overrides[origin];
   return cfg.sites[origin] ?? cfg.defaults;
 }
-// Accept only explicit integer seconds. Legacy sites and malformed settings
-// retain the default grace period instead of coercing null or '' to zero.
+// Accept only explicit integer seconds. Missing values use the current default.
+// Keep the conservative 3 s fallback for corrupt values instead of coercing to 0.
 const flags = s => ({
   login: s?.login === true,
   renew: s?.renew === true,
-  delay: Number.isInteger(s?.delay) && s.delay >= 0 && s.delay <= 10 ? s.delay : 3
+  delay: s?.delay === undefined ? DEFAULT_DELAY :
+    Number.isInteger(s.delay) && s.delay >= 0 && s.delay <= 10 ? s.delay : 3
 });
 const key = origin => 'guard.' + origin;
 const pattern = origin => 'https://' + new URL(origin).hostname + '/*';

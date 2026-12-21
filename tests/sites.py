@@ -5,6 +5,7 @@ No direct requests to login endpoints, clicks on Login or reading input values.
 from urllib.parse import urlsplit
 import time
 from session_e2e import LOGIN, BODY
+from defaults_e2e import DEFAULT_DELAY
 
 # Each public practice site documents its demonstration identity on the page.
 SITES = [
@@ -55,7 +56,7 @@ def test_site(ctx, demo, enable):
         # Activate only the login switch. Reload to include document-start signals.
         result['status']='activation'
         page.bring_to_front()
-        result['delay']=0 if label=='local-required' else 3
+        result['delay']=0 if label=='local-required' else DEFAULT_DELAY
         if not enable(page,origin,login=True,renew=False,delay=result['delay']):
             return result
         if not result['posts']:

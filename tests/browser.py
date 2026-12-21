@@ -2,6 +2,7 @@
 import os, pathlib, tempfile, zipfile, json, subprocess, csv, io, time, sys
 from playwright.sync_api import sync_playwright
 from PIL import ImageGrab
+from defaults_e2e import DEFAULT_DELAY
 
 root = pathlib.Path(__file__).resolve().parents[1]
 results = {}
@@ -86,10 +87,10 @@ def activate_from_action(page, popup, origin, both=False):
             subprocess.run(['xdotool','key','space'],check=True)
             popup.wait_for_function(f"""key => ({view})()?.document
               .querySelector('#' + key + '[aria-checked="true"]:enabled')""",arg=key,polling=80)
-        checks['saved'] = popup.evaluate("""async ([origin,both]) => {
+        checks['saved'] = popup.evaluate("""async ([origin,both,delay]) => {
             const saved = (await chrome.storage.local.get('sites')).sites?.[origin];
-            return saved?.login === true && saved?.renew === both;
-        }""",[origin,both])
+            return saved?.login === true && saved?.renew === both && saved.delay === delay;
+        }""",[origin,both,DEFAULT_DELAY])
     except Exception as exc:
         print('Action popup',type(exc).__name__, str(exc).splitlines()[0][:150])
         print('Action state',popup.evaluate(f"""async origin => {{
@@ -139,6 +140,7 @@ def main(ctx):
     dom.bring_to_front()
     dom.evaluate("document.querySelector('#run').click()")
     dom.wait_for_function("document.querySelector('#summary').textContent.startsWith('完成')",timeout=30000,polling=100)
+    record('delay_comparison', dom.evaluate('window.delayComparison'))
     record('matrix',dom.locator('#summary').inner_text())
     record('failures',dom.locator('#results li.bad').all_text_contents())
     results['cases']=dom.locator('#results li').all_text_contents()
@@ -172,7 +174,7 @@ def main(ctx):
     from session_e2e import run
     import danger_e2e, gerrit_e2e, defaults_e2e
     trials = SITES[2:] if public else SITES[:2]
-    def enable(page, origin, login=True, renew=True, delay=3):
+    def enable(page, origin, login=True, renew=True, delay=DEFAULT_DELAY):
         if not popup.evaluate("o=>chrome.permissions.contains({origins:[o+'/*']})",origin):
             if not grant(popup,origin):
                 return False

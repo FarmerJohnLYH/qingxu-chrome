@@ -6,6 +6,7 @@ UI only. Permission grants and storage are covered by the installed build.
 
 import json
 from html import escape
+from defaults_e2e import DEFAULT_DELAY
 
 
 def with_fault(source, operation, failure):
@@ -161,7 +162,7 @@ def run(context, preview_dir):
         frame.locator("#sites").click()
         frame.locator("#allLogin").click()
         frame.locator("#home").click()
-        if not settings(frame,"on",True,False) or not delay_is(frame,3):
+        if not settings(frame,"on",True,False) or not delay_is(frame,DEFAULT_DELAY):
             return False
         frame.locator("#sites").click()
         frame.locator("#allRenew").click()
@@ -175,7 +176,7 @@ def run(context, preview_dir):
         frame.locator("#sites").click()
         frame.get_by_role("button",name="跟随默认 portal.example.com",exact=True).click()
         frame.locator("#home").click()
-        if not settings(frame,"on",True,True) or not delay_is(frame,3):
+        if not settings(frame,"on",True,True) or not delay_is(frame,DEFAULT_DELAY):
             return False
         frame.locator("#sites").click()
         frame.locator("#allLogin").click()
@@ -202,6 +203,23 @@ def run(context, preview_dir):
         return (settings(frame,"on",True,True) and delay_is(frame,10)
                 and "单独设置" in frame.locator("#hint").inner_text())
 
+    def saved_delay_and_reset():
+        # An explicit 3 s from older builds must stay until the user opts out.
+        frame = load("saved3")
+        if not delay_is(frame, 3):
+            return False
+        frame.locator("#sites").click()
+        frame.locator("#allLogin").click()
+        frame.locator("#home").click()
+        frame.locator("#renew").click()
+        if not settings(frame, "on", True, False) or not delay_is(frame, 3):
+            return False
+        frame.locator("#sites").click()
+        frame.get_by_role("button", name="跟随默认 portal.example.com", exact=True).click()
+        frame.locator("#home").click()
+        return (settings(frame, "on", True, False) and delay_is(frame, DEFAULT_DELAY)
+                and "跟随" in frame.locator("#hint").inner_text())
+
     def login_only():
         frame = load("first")
         frame.locator("#login").click()
@@ -210,7 +228,7 @@ def run(context, preview_dir):
         frame.locator("#sites").click()
         return (
             frame.locator("#list .item strong").all_text_contents() == ["portal.example.com"]
-            and frame.locator("#list .item small").all_text_contents() == ["自动登录 · 延迟 3 秒"]
+            and frame.locator("#list .item small").all_text_contents() == [f"自动登录 · 延迟 {DEFAULT_DELAY} 秒"]
         )
 
     def independent_switches():
@@ -222,7 +240,7 @@ def run(context, preview_dir):
         if not settings(frame, "on", True, True):
             return False
         frame.locator("#renew").click()
-        return settings(frame, "on", True, False)
+        return settings(frame, "on", True, False) and delay_is(frame, DEFAULT_DELAY)
 
     def last_switch():
         frame = load("first")
@@ -275,16 +293,17 @@ def run(context, preview_dir):
 
     def delay_default():
         # The active preview has an older site record without the delay field.
-        if not delay_is(load("active"), 3):
+        if not delay_is(load("active"), DEFAULT_DELAY):
             return False
         frame = load("first")
         frame.locator("#login").click()
         slider = frame.locator("#delay")
-        return (delay_is(frame, 3)
+        return (delay_is(frame, DEFAULT_DELAY)
+                and slider.get_attribute("value") == str(DEFAULT_DELAY)
                 and [slider.get_attribute(k) for k in ("min", "max", "step")] == ["0", "10", "1"])
 
     def delay_zero():
-        frame = load("active")
+        frame = load("saved3")
         slider = frame.locator("#delay")
         slider.press("Home")
         slider.press("ArrowLeft")
@@ -311,7 +330,7 @@ def run(context, preview_dir):
         return delay_is(frame, 8)
 
     def delay_survives_switches():
-        frame = load("active")
+        frame = load("saved3")
         frame.locator("#delay").press("Home")
         frame.locator("#renew").click()
         if not settings(frame, "on", True, False) or not delay_is(frame, 0):
@@ -333,7 +352,7 @@ def run(context, preview_dir):
         if not settings(frame, "off", False, False):
             return False
         frame.locator("#login").click()
-        return settings(frame, "on", True, False) and delay_is(frame, 3)
+        return settings(frame, "on", True, False) and delay_is(frame, DEFAULT_DELAY)
 
     def unavailable():
         frame = load("blocked")
@@ -420,6 +439,7 @@ def run(context, preview_dir):
         "popup_all_sites_opt_in_exclude_restore_disable": defaults_once,
         "popup_all_sites_permission_denied": defaults_denied,
         "popup_all_sites_respects_local_delay": defaults_local_priority,
+        "popup_saved_three_seconds_until_reset": saved_delay_and_reset,
         "popup_first_use_opt_in": first_use,
         "popup_storage_protection_retry": lambda: read_fault("list", "protection"),
         "popup_tab_retry_ignores_late_reply": lambda: read_fault("query", "once"),

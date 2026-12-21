@@ -227,7 +227,7 @@ test('only popup may add a site, only after grant and with a matching active tab
   assert.equal((await f.send(SET,pop)).ok,false);
   f.tabs.get(1).url = SITE+'/login?arbitrary=1';
   assert.equal((await f.send(SET,pop)).ok,true);
-  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{[SITE]:{login:true,renew:false,delay:3}}});
+  assert.deepEqual(await f.chrome.storage.local.get('sites'),{sites:{[SITE]:{login:true,renew:false,delay:1}}});
   assert.equal((await f.send({op:'list'},pop)).rows.length,1);
   assert.equal((await f.send({op:'list'},page)).ok,false);
 });
@@ -393,7 +393,7 @@ for (const failure of ['throws', 'rejects']) {
       assert.deepEqual(await f.send(msg, page), {ok:false});
     }
     unavailable = false;
-    assert.deepEqual((await f.send({op:'list'}, pop)).rows, [{origin:SITE, ...enabled, delay:3, paused:false}]);
+    assert.deepEqual((await f.send({op:'list'}, pop)).rows, [{origin:SITE, ...enabled, delay:1, paused:false}]);
     assert.equal(injections, 0);
     assert.deepEqual(await f.chrome.storage.local.get(), {sites:{[SITE]:enabled}});
     assert.deepEqual(await f.chrome.storage.session.get(), {});
@@ -534,7 +534,7 @@ test('pausing survives worker suspension; a new browser session restores only se
   restartWorker(f,clock);
   f.chrome.runtime.onStartup.emit();
   const next=f.sender();
-  assert.deepEqual(await f.send(STATUS,next), {ok:true,...enabled,delay:3,paused:false});
+  assert.deepEqual(await f.send(STATUS,next), {ok:true,...enabled,delay:1,paused:false});
   assert.equal((await f.send(CLAIM,next)).ok, true);
 });
 
@@ -552,7 +552,7 @@ test('permission removal event purges settings, session guard and registration f
   f.origins.delete(SITE+'/*');
   f.chrome.permissions.onRemoved.emit({origins:[SITE+'/*']});
   const result=await f.send({op:'list'},pop);
-  assert.deepEqual(result.rows,[{origin:OTHER,...enabled,delay:3,paused:false}]);
+  assert.deepEqual(result.rows,[{origin:OTHER,...enabled,delay:1,paused:false}]);
   assert.deepEqual(script.matches,[OTHER+'/*']);
   assert.equal(JSON.stringify(await f.chrome.storage.session.get()).includes(SITE),false);
   assert.equal((await f.send(CLAIM,f.sender(OTHER,3))).ok,false);
@@ -664,7 +664,7 @@ for (const request of [STATUS, CLAIM]) {
     try {
       await gate.assertStarted();
       const reply = await f.send({op:'list'}, pop);
-      assert.deepEqual(reply.rows, [{origin:SITE, ...enabled, delay:3, paused:false}]);
+      assert.deepEqual(reply.rows, [{origin:SITE, ...enabled, delay:1, paused:false}]);
     } finally {
       gate.release();
       await pending;
@@ -685,8 +685,8 @@ test('the worker stores no page path, query string, hash or extra message fields
   const stored=await Promise.all([f.chrome.storage.local.get(),f.chrome.storage.session.get(),
     f.send({op:'list'},pop),f.send(STATUS,s)]);
   assert.doesNotMatch(JSON.stringify(stored),/-marker/);
-  assert.deepEqual(stored[0],{sites:{[SITE]:{login:true,renew:false,delay:3}}});
-  assert.deepEqual(stored[3],{ok:true,login:true,renew:false,delay:3,paused:true});
+  assert.deepEqual(stored[0],{sites:{[SITE]:{login:true,renew:false,delay:1}}});
+  assert.deepEqual(stored[3],{ok:true,login:true,renew:false,delay:1,paused:true});
 });
 
 test('storage failure cannot authorize an action or block future requests', async () => {
@@ -737,15 +737,16 @@ test('delay accepts every integer from 0 to 10 and survives restart per origin',
   }
 });
 
-test('legacy and malformed delays use 3 seconds when loaded or saved', async () => {
+test('missing delay uses 1 second, malformed settings retain 3 seconds', async () => {
   for (const delay of [undefined,null,false,true,'','0','1',[],{},-1,11,0.5,NaN,Infinity]) {
     const setting = delay === undefined ? {} : {delay};
+    const expected = delay === undefined ? 1 : 3;
     const f = fixture({sites:{[SITE]:{...enabled,...setting}}});
     const page = f.sender();
-    assert.equal((await f.send(STATUS,page)).delay,3);
-    assert.equal((await f.send({op:'list'},pop)).rows[0].delay,3);
+    assert.equal((await f.send(STATUS,page)).delay,expected);
+    assert.equal((await f.send({op:'list'},pop)).rows[0].delay,expected);
     assert.equal((await f.send({...SET,...setting},pop)).ok,true);
-    assert.equal((await f.chrome.storage.local.get('sites')).sites[SITE].delay,3);
+    assert.equal((await f.chrome.storage.local.get('sites')).sites[SITE].delay,expected);
   }
 });
 
@@ -772,17 +773,17 @@ test('defaults need both a popup decision and the all-HTTPS grant', async () => 
   for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action,page)).ok,false);
 });
 
-test('new sites inherit independent switches and a three-second grace period, without visit records', async () => {
+test('new sites inherit independent switches and a one-second grace period, without visit records', async () => {
   for (const login of [true,false]) {
     const f = globalFixture();
-    const policy = {login,renew:!login,delay:3};
+    const policy = {login,renew:!login,delay:1};
     assert.equal((await f.send({op:'defaults',login,renew:!login},pop)).ok,true);
     const before = await f.chrome.storage.local.get();
     for (const origin of [SITE, OTHER, SITE+':8443']) {
       const page = f.sender(origin);
       const status = await f.send(STATUS,page);
       assert.equal(status.ok,true);
-      assert.equal(status.delay,3);
+      assert.equal(status.delay,1);
       assert.equal(status.login,login);
       assert.equal(status.renew,!login);
       const view = await listFor(f,origin);
@@ -824,7 +825,7 @@ test('existing site choices and delays override defaults, including after a work
   assert.equal((await f.send({op:'defaults',login:false,renew:true},pop)).ok,true);
   restartWorker(f);
   f.chrome.runtime.onStartup.emit();
-  assert.deepEqual((await listFor(f)).defaults,{login:false,renew:true,delay:3});
+  assert.deepEqual((await listFor(f)).defaults,{login:false,renew:true,delay:1});
   const site = f.sender();
   assert.equal((await f.send(STATUS,site)).delay,9);
   assert.equal((await f.send(CLAIM,site)).ok,true);
@@ -940,4 +941,17 @@ test('turning off defaults stops inherited actions even if Chrome retains permis
   assert.ok(f.origins.has(ALL_HTTPS));
   assert.equal((await listFor(f)).defaults,null);
   for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action)).ok,false);
+});
+
+test('1.2.0 upgrade resets the global delay only, never an explicit 3 s or 0 s override', async () => {
+  const f = globalFixture({[SITE]:{...enabled,delay:3}});
+  await f.chrome.storage.local.set({defaults:{login:true,renew:false,delay:3},
+    overrides:{[OTHER]:{...enabled,delay:0}}});
+  restartWorker(f);
+  f.chrome.runtime.onInstalled.emit({reason:'update'});
+  const view = await listFor(f);
+  assert.equal(view.defaults.delay,1);
+  assert.equal((await f.send(STATUS,f.sender(SITE))).delay,3);
+  assert.equal((await f.send(STATUS,f.sender(OTHER))).delay,0);
+  assert.equal((await f.send(STATUS,f.sender(SITE+':8443'))).delay,1);
 });

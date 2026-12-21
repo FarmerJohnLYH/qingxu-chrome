@@ -2,6 +2,7 @@
 const get = id => document.getElementById(id);
 const stage = get('stage');
 const testOrigin = 'https://sample.invalid';
+const DEFAULT_DELAY = 1;
 const user = '<input type="text" name="user" autocomplete="username" required data-auto value="example">';
 const pass = '<input type="password" name="pass" autocomplete="current-password" required data-auto value="placeholder">';
 const signin = '<button type="submit">登 录</button>';
@@ -405,7 +406,11 @@ for (const [name,path,html] of [
 for (let seconds=0; seconds<=10; seconds++) {
   scenario('延迟 · '+seconds+' 秒后触发一次', {policy:{delay:seconds},expected:'login',at:seconds*1000});
 }
-scenario('延迟 · 缺失设置回退到 3 秒',{expected:'login',at:3000});
+scenario('延迟 · 缺失设置使用默认秒数',{withoutDelay:true,expected:'login',at:DEFAULT_DELAY*1000});
+for (const delay of [null, false, '0', -1, 0.5, 11]) {
+  scenario('延迟 · 非法值 '+JSON.stringify(delay)+' 回退到 3 秒',
+    {policy:{delay},expected:'login',at:3000});
+}
 scenario('延迟 · 手动改选复选框立即取消',{html:withControl('<input type="checkbox" name="remember">'),
   before:c=>c.later(()=>c.event(stage.querySelector('input[type=checkbox]'),'change'),500)});
 scenario('延迟 · 10 秒即将到期时出现验证码',{policy:{delay:10},
@@ -455,7 +460,7 @@ window.addEventListener('submit', event => {event.preventDefault();events.push('
 stage.addEventListener('click', event => {
   if (event.target.closest('section button')) events.push('renew');
 },true);
-async function execute(t) {
+async function execute(t, measure=false) {
   if (t.ldap) document.body.id='login_ldap';
   stage.innerHTML = t.html ?? login;
   const timer = clock(), trusted = new WeakSet(), listeners = new Set(), claims = [];
@@ -467,7 +472,9 @@ async function execute(t) {
       if (msg.op==='claim') claims.push(msg.kind);
       throw Error('模拟后台不可用');
     }
-    if (msg.op==='status') return {ok:true, login:true, renew:true, paused:false, ...t.policy};
+    // Preserve the original countdown tests even when the shipping default changes.
+    if (msg.op==='status') return {ok:true, login:true, renew:true, paused:false,
+      ...(t.withoutDelay ? {} : {delay:3}), ...t.policy};
     if (msg.op==='claim') {claimAt=timer.performance.now();claims.push(msg.kind);t.onClaim?.();return {ok:!t.deny};}
     if (msg.op==='logout') {logout++;return {ok:true};}
     throw Error('未知扩展消息');
@@ -495,6 +502,10 @@ async function execute(t) {
       await timer.drain();
     }
     if (t.ldap && stage.querySelector('input[required]')) throw Error('未恢复原有约束');
+    if (measure) {
+      if (reads || logout) throw Error('延迟对照出现输入读取或意外退出');
+      return {claims, claimAt, events:[...events]};
+    }
     if (t.at !== undefined && t.at!==claimAt) throw Error('触发时间 '+claimAt+' ms，应为 '+t.at+' ms');
     if (reads || events.join(',') !== (t.expected || '') || claims.join(',') !== (t.claim ?? t.expected ?? '')
         || logout !== (t.logout || 0))
@@ -505,6 +516,43 @@ async function execute(t) {
     if (t.ldap) document.body.removeAttribute('id');
     stage.replaceChildren();
   }
+}
+
+// Replay identical controls on an isolated clock at every integer setting.
+// Each case runs until all checks finish, even beyond the 10-second countdown.
+// A change 450 ms after readiness counts as a risk if an earlier submission
+// escaped it. This measures exposure to a late signal, not a live site login.
+async function compareDelays() {
+  const controls = cases.filter(t=>t.group);
+  const rows = [];
+  for (let delay=0; delay<=10; delay++) {
+    const row = {delay, positives:0, successes:0, negatives:0, unsafe:0, unsafeCases:[],
+      unexpectedClaims:0, duplicateSubmits:0, medianMs:null, failures:[]};
+    const times = [];
+    for (const t of controls) {
+      const positive = t.expected === 'login';
+      if (positive) row.positives++; else row.negatives++;
+      try {
+        const result = await execute({...t, policy:{...t.policy, delay}}, true);
+        const {claims, claimAt, events} = result;
+        if (events.length > 1) row.duplicateSubmits += events.length - 1;
+        if (claims.join(',') !== (t.claim ?? t.expected ?? '')) row.unexpectedClaims++;
+        if (positive) {
+          if (events.join(',') === 'login' && claims.join(',') === 'login' && claimAt === delay*1000) {
+            row.successes++;
+            times.push(claimAt);
+          } else row.failures.push(t.name);
+        } else if (events.length) {
+          row.unsafe++;
+          row.unsafeCases.push(t.name);
+        }
+      } catch (err) { row.failures.push(t.name+' · '+err.message); }
+    }
+    times.sort((a,b)=>a-b);
+    if (times.length) row.medianMs = (times[Math.floor((times.length-1)/2)] + times[Math.floor(times.length/2)])/2;
+    rows.push(row);
+  }
+  return rows;
 }
 get('run').onclick = async () => {
   get('run').disabled=true;
@@ -517,6 +565,20 @@ get('run').onclick = async () => {
     catch(err) {row.className='bad';row.textContent='失败 · '+t.name+' · '+err.message;}
     get('results').append(row);
   }
-  get('summary').textContent='完成 '+passed+' / '+cases.length+'，失败 '+(cases.length-passed);
+  window.delayComparison = await compareDelays();
+  const selected = window.delayComparison[DEFAULT_DELAY];
+  const row = document.createElement('li');
+  if (selected.positives === 10 && selected.successes === selected.positives &&
+      selected.negatives === 50 && !selected.unsafe && !selected.unexpectedClaims &&
+      !selected.duplicateSubmits && !selected.failures.length) {
+    row.textContent='通过 · 默认延迟 '+DEFAULT_DELAY+' 秒，10 个登录对照成功，50 个风险场景未提交';
+    passed++;
+  } else {
+    row.className='bad';
+    row.textContent='失败 · 默认延迟对照 '+JSON.stringify(selected);
+  }
+  get('results').append(row);
+  const total = cases.length+1;
+  get('summary').textContent='完成 '+passed+' / '+total+'，失败 '+(total-passed);
   get('run').disabled=false;
 };

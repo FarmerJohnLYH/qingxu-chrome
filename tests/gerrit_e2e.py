@@ -4,6 +4,8 @@ The caller seeds ORIGIN in a disposable password manager. All requests stay
 inside Playwright. Neither the fixture nor the runner reads any field or body.
 """
 
+from defaults_e2e import DEFAULT_DELAY
+
 ORIGIN = "https://gerrit.example.test"
 LOGIN = ORIGIN + "/login/"
 READY = ORIGIN + "/ready"
@@ -27,6 +29,7 @@ FORM = """<!doctype html><html lang="en">
 </form></div>
 <script>
 const user = document.querySelector('#f_user'), pass = document.querySelector('#f_pass');
+sessionStorage.removeItem('validSubmit');
 user.focus();
 // Assert a committed pair even on the negative control. An empty preview
 // alone must not pass the test that checks rejection of a login error.
@@ -39,12 +42,13 @@ function committedPair() {
   }
 }
 document.querySelector('#login_form').onsubmit = event => {
-  const valid = committedPair();
+  const valid = committedPair() && document.hasFocus() && !document.hidden;
   document.querySelector('#b_signin').disabled = true;
   if (!valid || event.submitter !== document.querySelector('#b_signin')) {
     document.body.dataset.rejected = 'true';
     return false;
   }
+  sessionStorage.setItem('validSubmit', 'yes');
   return true;
 };
 </script></body></html>"""
@@ -105,23 +109,24 @@ def run(ctx, popup, enable, enable_from_toolbar):
     page.route("**/*", fixture)
     try:
         checks["prefilled_before_grant"] = visit() and quiet() and posts == 0
-        phase = "enable"
-        checks["enabled"] = bool(enable_from_toolbar(page, ORIGIN))
-        if not checks["enabled"]:
-            return checks
-        # Playwright may emulate document focus in both tabs. Verify Chrome's
-        # active tab and return before the default 3-second login delay elapses.
+        # Check the switch before granting access. With no countdown the
+        # prefilled page may already have submitted when the toolbar closes.
         popup.bring_to_front()
         page.wait_for_timeout(200)
         switched = popup.evaluate("async () => (await chrome.tabs.getCurrent()).active")
         checks["switched_to_popup"] = switched and posts == 0 and quiet()
         page.bring_to_front()
-        page.locator("#success").wait_for()
-        checks["same_path_post"] = posts == 1 and page.url == LOGIN
+        phase = "enable"
+        checks["enabled"] = bool(enable_from_toolbar(page, ORIGIN))
+        if not checks["enabled"]:
+            return checks
+        page.locator("#success").wait_for(timeout=DEFAULT_DELAY * 1000 + 2300)
+        checks["same_path_post"] = (posts == 1 and page.url == LOGIN
+                                    and page.evaluate("sessionStorage.getItem('validSubmit') === 'yes'"))
 
         phase = "cooldown"
         loaded = visit()
-        page.wait_for_timeout(4200)
+        page.wait_for_timeout(max(3, DEFAULT_DELAY) * 1000 + 1200)
         checks["no_repeat"] = loaded and posts == 1 and quiet()
 
         # Reset the site via its normal controls so cooldown cannot mask a

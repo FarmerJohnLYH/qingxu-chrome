@@ -248,7 +248,8 @@
       const a = candidate();
       if (!a) return;
       if (a.kind === 'login') {
-        const seconds = Number.isInteger(policy.delay) && policy.delay >= 0 && policy.delay <= 10 ? policy.delay : 3;
+        const seconds = policy.delay === undefined ? 1 :
+          Number.isInteger(policy.delay) && policy.delay >= 0 && policy.delay <= 10 ? policy.delay : 3;
         if (seconds && !await delayLogin(seconds)) return;
       } else {
         await new Promise(resolve => setTimeout(resolve,900));

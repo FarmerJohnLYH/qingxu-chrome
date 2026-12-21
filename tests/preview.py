@@ -8,15 +8,17 @@ out.mkdir(exist_ok=True,parents=True)
 ext=root/'extension'
 png='data:image/png;base64,'+base64.b64encode((ext/'icons/48.png').read_bytes()).decode()
 html=(ext/'popup.html').read_text()
+DEFAULT_DELAY = int(re.search(r'id="delay"[^>]+value="(\d+)"',html)[1])
 css=(ext/'popup.css').read_text()
 dark=css[css.index('@media(prefers-color-scheme:dark)'):css.index('*{box-sizing')].split('{',1)[1].strip()[:-1]
 script=(ext/'popup.js').read_text()
-for name,state in [('first',0),('active',1),('sites',2),('privacy',3),('dark',4),('paused',5),('blocked',6),('allsites',7)]:
+for name,state in [('first',0),('active',1),('sites',2),('privacy',3),('dark',4),('paused',5),('blocked',6),('allsites',7),('saved3',8)]:
     mock="""const originTest = 'https://portal.example.com';
 const data = $STATE ? [{origin:originTest,login:true,renew:true,paused:$STATE===5,delay:$STATE===5?6:undefined},
   {origin:'https://docs.example.org',login:false,renew:true},
   {origin:'https://work.example.net',login:true,renew:false,delay:7}] : [];
-let allDefaults = $STATE===7 ? {login:true,renew:false,delay:3} : null;
+if ($STATE===8) data[0].delay=3; // Explicit pre-upgrade setting, not an inherited delay.
+let allDefaults = $STATE===7 ? {login:true,renew:false,delay:$DEFAULT_DELAY} : null;
 if (allDefaults) data.splice(0,1,{origin:'https://bank.example.net',login:false,renew:false});
 const individual = new Set(data.filter(row=>row.login||row.renew).map(row=>row.origin));
 window.testGrants=[];
@@ -33,7 +35,7 @@ const chrome={
   if (m.op==='set' && (!Number.isInteger(m.delay) || m.delay<0 || m.delay>10))
     return {ok:false};
   if (m.op==='defaults') {
-   allDefaults=m.login||m.renew ? {login:m.login,renew:m.renew,delay:3} : null;
+   allDefaults=m.login||m.renew ? {login:m.login,renew:m.renew,delay:$DEFAULT_DELAY} : null;
 
   }
   if (m.op==='set' && (m.login||m.renew||allDefaults)) {
@@ -45,7 +47,7 @@ const chrome={
   return {ok:true,rows:JSON.parse(JSON.stringify(entries)),defaults:allDefaults};
  }}
 };
-""".replace('$STATE',str(state))
+""".replace('$STATE',str(state)).replace('$DEFAULT_DELAY',str(DEFAULT_DELAY))
     js = "(() => {"+mock+script.replace("void start();", "start().then(()=>page('"+('manage' if state in (2,7) else 'privacy' if state==3 else 'current')+"'));")+"\n})();"
     src = html.replace('icons/48.png',png).replace('<link rel="stylesheet" href="popup.css">','<style>'+css+(dark if state==4 else '')+'</style>').replace('<script src="popup.js" defer></script>','').replace('</body>','<script>'+js+'</script></body>')
     (out/(name+'.html')).write_text(src)
