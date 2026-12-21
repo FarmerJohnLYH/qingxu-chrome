@@ -118,17 +118,26 @@ def minimum_checks(pw, tmp, ext, out):
             ctx.set_default_timeout(8000)
             assert ctx.browser.version == "120.0.6099.109"
             if phase == "install":
-                worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+                targets = [w for w in ctx.service_workers if w.url.endswith('/worker.js')]
+                worker = targets[0] if targets else ctx.wait_for_event(
+                    "serviceworker", predicate=lambda w: w.url.endswith('/worker.js'))
                 popup_url = worker.url.removesuffix("worker.js") + "popup.html"
-                out["minimum_local_set_access_level"] = worker.evaluate("typeof chrome.storage.local.setAccessLevel")
-                assert out["minimum_local_set_access_level"] == "undefined"
             page = ctx.new_page()
             page.bring_to_front()
             # Reuse the saved extension URL on restart so opening the UI can wake an idle worker.
             page.goto(popup_url)
             page.locator("#state[data-mode]").wait_for()
+            # The DevTools target can precede extension bindings. Wait for a
+            # successful worker reply rather than evaluating a half-loaded worker.
+            probe = page.evaluate("""async () => {
+                const reply = await chrome.runtime.sendMessage({op:'list'});
+                return {api:typeof chrome.storage.local.setAccessLevel,
+                        ready:reply?.ok === true && Array.isArray(reply.rows) && !reply.rows.length};
+            }""")
+            out["minimum_local_set_access_level"] = probe["api"]
             result = checks[phase] = {
-                "api_absent": page.evaluate("typeof chrome.storage.local.setAccessLevel !== 'function'"),
+                "api_absent": probe["api"] == "undefined",
+                "worker_list": probe["ready"],
                 "popup_ready": page.locator("#state").get_attribute("data-mode") == "off",
                 "retry_hidden": page.locator("#retry").is_hidden(),
                 "version": page.evaluate("chrome.runtime.getManifest().version") == out["version"],

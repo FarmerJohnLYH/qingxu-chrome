@@ -13,11 +13,12 @@ def record(key, value):
 def add_demo(manager, origin, name, sample):
     manager.bring_to_front()
     manager.goto("chrome://password-manager/passwords")
-    manager.wait_for_timeout(500)
-    manager.get_by_role('button', name='Add', exact=True).first.click(timeout=4500)
-    manager.wait_for_timeout(350)
+    # Address the native control directly even when Chrome varies its label.
+    add = manager.locator('#addPasswordButton:visible')
+    add.or_(manager.get_by_role('button',name='Add',exact=True)).first.click(timeout=10000)
     dialog = manager.locator('add-password-dialog')
     fields = dialog.locator('input:visible')
+    fields.nth(2).wait_for(state='visible', timeout=5000)
     print('Field types',fields.evaluate_all('(els)=>els.map(e=>e.type)'))
     assert fields.count() == 3
     for i, item in enumerate((origin, name, sample)):
