@@ -1,0 +1,61 @@
+name: Publish verified Qingxu 1.2.1
+on:
+  push:
+    branches: [release/v1.2.1]
+    paths: ['.github/workflows/publish-1.2.1.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'FarmerJohnLYH/qingxu-chrome'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      TARGET: 86e418288988b07c73ce8970dadc997b9ac1b906
+      SUM: 29fd6b1d4020543af74b3fefc84d7a497c05ae65b9d4b14c02ee79081ea05f55
+      FILE: Qingxu-1.2.1.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - name: Verify the exact main package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$TARGET"
+          test "$(jq -r .version extension/manifest.json)" = "1.2.1"
+          python3 build.py
+          cmp "$FILE" "dist/$FILE"
+          echo "$SUM  $FILE" | sha256sum -c -
+      - name: Publish the release at the verified main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## 轻续 1.2.1
+
+          下载下方的 **Qingxu-1.2.1.zip**，解压后从 Chrome 扩展程序页加载。商店版和本地版请只启用一个。升级解压版时，可覆盖原安装目录后重新加载，再刷新需要使用的网页。
+
+          - 默认登录延迟为 **1 秒**，倒计时期间可以取消。每个网站仍可单独设置 0～10 秒，已保存的单站延迟保持不变。
+          - 可按站点授权，也可以在「管理网站」一次授权所有 HTTPS 网站。默认自动登录和默认会话保活独立控制。全站模式下可以排除特定网站，关闭两个全站开关会请求撤销全站权限。
+          - 修复部分 Chrome 版本后台无法启动、工具栏开关变灰的问题，改进经典 Gerrit 登录页兼容性。
+          - 扩展不读取账号或密码框的值，不主动发起网络请求。登录使用网站现有流程，浏览器仍可能要求选择账号或确认填充。
+
+          支持 Chrome 120 及以上。全站权限也涵盖敏感页面，排除单站可停止自动操作。如需限制读取范围，请按站点授权。
+
+          [回归报告](https://github.com/FarmerJohnLYH/qingxu-chrome/blob/v1.2.1/docs/Qingxu-1.2.1-QA.md) · [隐私政策](https://qingxu-chrome-privacy.farmerjohnlyh.chatgpt.site/)
+
+          SHA-256 `29fd6b1d4020543af74b3fefc84d7a497c05ae65b9d4b14c02ee79081ea05f55`
+          NOTES
+          if ! gh release view v1.2.1 >/dev/null 2>&1; then
+            gh release create v1.2.1 "$FILE" --target "$TARGET" --title "轻续 1.2.1 · 默认等待 1 秒，支持全站授权" --notes-file "$RUNNER_TEMP/notes.md" --latest
+          fi
+          gh release view v1.2.1 --json url,tagName,isDraft,isPrerelease,assets
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/v1.2.1 --jq .sha)" = "$TARGET"
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name)" = v1.2.1
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.2.1/$FILE" -o "$RUNNER_TEMP/download.zip"
+          echo "$SUM  $RUNNER_TEMP/download.zip" | sha256sum -c -
