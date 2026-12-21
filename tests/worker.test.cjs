@@ -9,6 +9,7 @@ const { webcrypto } = require('node:crypto');
 
 const SITE = 'https://portal.example.test';
 const OTHER = 'https://other.example.test';
+const ALL_HTTPS = 'https://*/*';
 const EXT_ID = 'a'.repeat(32);
 const CLAIM = { op: 'claim', kind: 'login' };
 const RENEW = { op: 'claim', kind: 'renew' };
@@ -59,7 +60,9 @@ function fixture({ sites = { [SITE]: enabled }, granted = Object.keys(sites), pr
     storage: { local: area({ sites }), session: area(), onChanged: event() },
     permissions: {
       async contains(request) {
-        return Boolean(request.origins?.length) && request.origins.every(o => origins.has(o));
+        // A broad grant covers each HTTPS host. The inverse is never true.
+        return Boolean(request.origins?.length) && request.origins.every(o =>
+          origins.has(o) || (origins.has(ALL_HTTPS) && o.startsWith('https://')));
       },
       async getAll() { return { origins: [...origins], permissions: ['activeTab', 'storage', 'scripting'] }; },
       async remove(req) { return req.origins.every(o => origins.delete(o)); },
@@ -744,4 +747,197 @@ test('legacy and malformed delays use 3 seconds when loaded or saved', async () 
     assert.equal((await f.send({...SET,...setting},pop)).ok,true);
     assert.equal((await f.chrome.storage.local.get('sites')).sites[SITE].delay,3);
   }
+});
+
+const DEFAULTS = {op:'defaults', login:true, renew:true};
+const OFF = {op:'defaults', login:false, renew:false};
+const listFor = (f, origin = SITE) => f.send({op:'list', origin}, pop);
+function globalFixture(sites = {}) {
+  const f = fixture({sites});
+  f.origins.add(ALL_HTTPS);
+  return f;
+}
+
+test('defaults need both a popup decision and the all-HTTPS grant', async () => {
+  const f = fixture({sites:{}, granted:[SITE, OTHER]});
+  assert.equal((await f.send(DEFAULTS,pop)).ok,false);
+  assert.equal((await f.send(CLAIM)).ok,false);
+  f.origins.add(ALL_HTTPS);
+  f.chrome.permissions.onAdded.emit({origins:[ALL_HTTPS]});
+  const page = f.sender();
+  for (const from of [page, {...pop, id:'b'.repeat(32)}]) {
+    assert.equal((await f.send(DEFAULTS,from)).ok,false);
+  }
+  assert.equal((await listFor(f)).defaults,null);
+  for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action,page)).ok,false);
+});
+
+test('new sites inherit independent switches and a three-second grace period, without visit records', async () => {
+  for (const login of [true,false]) {
+    const f = globalFixture();
+    const policy = {login,renew:!login,delay:3};
+    assert.equal((await f.send({op:'defaults',login,renew:!login},pop)).ok,true);
+    const before = await f.chrome.storage.local.get();
+    for (const origin of [SITE, OTHER, SITE+':8443']) {
+      const page = f.sender(origin);
+      const status = await f.send(STATUS,page);
+      assert.equal(status.ok,true);
+      assert.equal(status.delay,3);
+      assert.equal(status.login,login);
+      assert.equal(status.renew,!login);
+      const view = await listFor(f,origin);
+      assert.deepEqual(view.defaults,policy);
+      assert.deepEqual(view.rows,[]);
+    }
+    assert.deepEqual(await f.chrome.storage.local.get(),before);
+    assert.deepEqual(await f.chrome.storage.session.get(),{});
+    assert.equal((await f.send(CLAIM)).ok,login);
+    assert.equal((await f.send(RENEW)).ok,!login);
+  }
+});
+
+test('global registration is HTTPS-only, isolated, top-frame and removed on shutdown', async () => {
+  const f = globalFixture();
+  let registered;
+  f.chrome.scripting.getRegisteredContentScripts = async () => registered ? [registered] : [];
+  f.chrome.scripting.registerContentScripts = async ([spec]) => { registered = structuredClone(spec); };
+  f.chrome.scripting.unregisterContentScripts = async spec => {
+    if (spec.ids.includes(registered.id)) registered = undefined;
+  };
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  assert.deepEqual(registered.matches,[ALL_HTTPS]);
+  assert.deepEqual(registered.js,['content.js']);
+  assert.equal(registered.world,'ISOLATED');
+  assert.equal(registered.allFrames,false);
+  const page = f.sender();
+  assert.equal((await f.send(OFF,page)).ok,false);
+  assert.equal((await f.send(OFF,pop)).ok,true);
+  assert.equal(registered,undefined);
+  assert.equal(f.origins.has(ALL_HTTPS),false);
+  assert.equal((await listFor(f)).defaults,null);
+  for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action,page)).ok,false);
+});
+
+test('existing site choices and delays override defaults, including after a worker restart', async () => {
+  const f = globalFixture({[SITE]:{login:true,renew:false,delay:9}});
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  assert.equal((await f.send({op:'defaults',login:false,renew:true},pop)).ok,true);
+  restartWorker(f);
+  f.chrome.runtime.onStartup.emit();
+  assert.deepEqual((await listFor(f)).defaults,{login:false,renew:true,delay:3});
+  const site = f.sender();
+  assert.equal((await f.send(STATUS,site)).delay,9);
+  assert.equal((await f.send(CLAIM,site)).ok,true);
+  assert.equal((await f.send(RENEW,site)).ok,false);
+  const other = f.sender(OTHER);
+  assert.equal((await f.send(CLAIM,other)).ok,false);
+  assert.equal((await f.send(RENEW,other)).ok,true);
+});
+
+test('turning both switches off excludes just this origin until the popup resets its override', async () => {
+  const f = globalFixture();
+  const page = f.sender();
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  assert.equal((await f.send({...SET,login:false,renew:false},pop)).ok,true);
+  restartWorker(f);
+  f.chrome.runtime.onStartup.emit();
+  for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action,page)).ok,false);
+  for (const [i,origin] of [OTHER,SITE+':9443'].entries()) {
+    assert.equal((await f.send(CLAIM,f.sender(origin,i+2))).ok,true);
+  }
+  assert.equal(f.origins.has(ALL_HTTPS),true);
+  const reset = {op:'remove',origin:SITE};
+  assert.equal((await f.send(reset,page)).ok,false);
+  assert.equal((await f.send(CLAIM,page)).ok,false);
+  assert.equal((await f.send(reset,pop)).ok,true);
+  assert.equal((await f.send(CLAIM,page)).ok,true);
+  assert.equal((await f.send(RENEW,page)).ok,true);
+  assert.equal(f.origins.has(ALL_HTTPS),true);
+  assert.deepEqual((await listFor(f)).rows,[]);
+});
+
+test('inherited sites keep per-origin sign-out pauses and cooldowns across tabs', async () => {
+  const f = globalFixture();
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  const first = f.sender(SITE,1);
+  assert.equal((await f.send(CLAIM,first)).ok,true);
+  assert.equal((await f.send({op:'logout'},first)).ok,true);
+  f.tabs.get(1).active=false;
+  const next = f.sender(SITE,2);
+  assert.equal((await f.send(STATUS,next)).paused,true);
+  assert.equal((await f.send(RENEW,next)).ok,false);
+  assert.equal((await f.send({op:'resume',origin:SITE},pop)).ok,true);
+  assert.equal((await f.send(CLAIM,next)).ok,false);
+  assert.equal((await f.send(RENEW,next)).ok,true);
+  assert.equal((await f.send(CLAIM,f.sender(OTHER,3))).ok,true);
+});
+
+test('a wildcard cannot override transport, protected pages, tab identity or foreground checks', async () => {
+  const f = globalFixture();
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  for (const origin of ['http://example.test','https://chromewebstore.google.com','https://chrome.google.com']) {
+    for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action,f.sender(origin))).ok,false);
+  }
+  const page = f.sender();
+  for (const patch of [{frameId:1},{origin:OTHER},{documentId:''},{tab:{...page.tab,incognito:true}}]) {
+    for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action,{...page,...patch})).ok,false);
+  }
+  f.win.focused=false;
+  assert.equal((await f.send(CLAIM,page)).ok,false);
+  f.win.focused=true;
+  f.tabs.get(1).url=OTHER+'/login';
+  assert.equal((await f.send(RENEW,page)).ok,false);
+  assert.deepEqual(await f.chrome.storage.session.get(),{});
+});
+
+test('loss of the wildcard stops inherited claims even when a single-host permission remains', async () => {
+  const f = globalFixture();
+  f.origins.add(SITE+'/*');
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  const page = f.sender();
+  assert.equal((await f.send(STATUS,page)).ok,true);
+  f.origins.delete(ALL_HTTPS);
+  // A queued action must be safe even before the onRemoved repair has run.
+  assert.equal((await f.send(CLAIM,page)).ok,false);
+  f.chrome.permissions.onRemoved.emit({origins:[ALL_HTTPS]});
+  assert.equal((await listFor(f)).defaults,null);
+  assert.equal((await f.send(RENEW,page)).ok,false);
+  f.origins.add(ALL_HTTPS);
+  assert.equal((await f.send(CLAIM,page)).ok,false);
+});
+
+test('failed wildcard script registration cannot leave a live default', async () => {
+  const f = globalFixture();
+  f.chrome.scripting.registerContentScripts=async () => { throw Error('simulated registration failure'); };
+  assert.equal((await f.send(DEFAULTS,pop)).ok,false);
+  f.origins.add(ALL_HTTPS);
+  assert.equal((await listFor(f)).defaults,null);
+  assert.equal((await f.send(CLAIM)).ok,false);
+});
+
+test('a lost wildcard during foreground verification cancels an inherited claim', async () => {
+  const f = globalFixture();
+  f.origins.add(SITE+'/*');
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  const getWindow = f.chrome.windows.get;
+  f.chrome.windows.get = async id => {
+    f.origins.delete(ALL_HTTPS);
+    return getWindow(id);
+  };
+  assert.equal((await f.send(CLAIM)).ok,false);
+});
+
+test('turning off defaults stops inherited actions even if Chrome retains permission', async () => {
+  const f = globalFixture();
+  assert.equal((await f.send(DEFAULTS,pop)).ok,true);
+  let attempted = false;
+  f.chrome.permissions.remove = async request => {
+    attempted = request.origins.includes(ALL_HTTPS);
+    return false;
+  };
+  await f.send(OFF,pop);
+  assert.ok(attempted);
+  assert.ok(f.origins.has(ALL_HTTPS));
+  assert.equal((await listFor(f)).defaults,null);
+  for (const action of [CLAIM,RENEW]) assert.equal((await f.send(action)).ok,false);
 });

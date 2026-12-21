@@ -156,6 +156,52 @@ def run(context, preview_dir):
             and frame.locator("#retry").is_hidden() and frame.locator("#login").is_enabled()
         )
 
+    def defaults_once():
+        frame=load("first")
+        frame.locator("#sites").click()
+        frame.locator("#allLogin").click()
+        frame.locator("#home").click()
+        if not settings(frame,"on",True,False) or not delay_is(frame,3):
+            return False
+        frame.locator("#sites").click()
+        frame.locator("#allRenew").click()
+        frame.locator("#home").click()
+        if not settings(frame,"on",True,True):
+            return False
+        frame.locator("#login").click()
+        frame.locator("#renew").click()
+        if not settings(frame,"off",False,False) or "排除" not in frame.locator("#state").inner_text():
+            return False
+        frame.locator("#sites").click()
+        frame.get_by_role("button",name="跟随默认 portal.example.com",exact=True).click()
+        frame.locator("#home").click()
+        if not settings(frame,"on",True,True) or not delay_is(frame,3):
+            return False
+        frame.locator("#sites").click()
+        frame.locator("#allLogin").click()
+        frame.locator("#allRenew").click()
+        frame.locator("#home").click()
+        return settings(frame,"off",False,False) and frame.evaluate("testGrants")==[["https://*/*"]]
+
+    def defaults_denied():
+        frame=load("first")
+        frame.evaluate("window.denyGrant=true")
+        frame.locator("#sites").click()
+        frame.locator("#allRenew").click()
+        if not frame.locator("#error").is_visible() or frame.locator("#allRenew").get_attribute("aria-checked")!="false":
+            return False
+        frame.locator("#home").click()
+        return settings(frame,"off",False,False) and frame.evaluate("testGrants")==[["https://*/*"]]
+
+    def defaults_local_priority():
+        frame=load("active")
+        frame.locator("#delay").press("End")
+        frame.locator("#sites").click()
+        frame.locator("#allRenew").click()
+        frame.locator("#home").click()
+        return (settings(frame,"on",True,True) and delay_is(frame,10)
+                and "单独设置" in frame.locator("#hint").inner_text())
+
     def login_only():
         frame = load("first")
         frame.locator("#login").click()
@@ -344,7 +390,7 @@ def run(context, preview_dir):
     def layout(scheme):
         # Use the same active preview to test the actual prefers-color-scheme
         # rules. The special dark.html also contains a hard-coded palette.
-        for name in ("first", "active", "paused", "blocked", "sites", "privacy"):
+        for name in ("first", "active", "paused", "blocked", "sites", "privacy", "allsites"):
             frame = load(name, scheme=scheme)
             if not frame.evaluate(r"""dark => {
                 const body = document.body;
@@ -371,6 +417,9 @@ def run(context, preview_dir):
         return True
 
     cases = {
+        "popup_all_sites_opt_in_exclude_restore_disable": defaults_once,
+        "popup_all_sites_permission_denied": defaults_denied,
+        "popup_all_sites_respects_local_delay": defaults_local_priority,
         "popup_first_use_opt_in": first_use,
         "popup_storage_protection_retry": lambda: read_fault("list", "protection"),
         "popup_tab_retry_ignores_late_reply": lambda: read_fault("query", "once"),

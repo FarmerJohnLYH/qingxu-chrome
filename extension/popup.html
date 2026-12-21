@@ -57,7 +57,21 @@
     <p class="note" id="note">只在前台运行。关闭两个开关即可移除本站。</p>
   </main>
   <main id="manage" hidden>
-    <h2>已授权网站</h2>
+    <h2>所有 HTTPS 网站</h2>
+    <p class="intro" id="scope">首次开启需允许轻续读取和更改所有 HTTPS 网站的数据。此后无需逐站确认，请留意敏感网站。</p>
+    <div class="card" id="defaults">
+      <button id="allLogin" class="row" role="switch" aria-checked="false" aria-labelledby="al1" aria-describedby="al2 scope" disabled>
+        <span class="dot blue"><svg><use href="#key"/></svg></span>
+        <span class="copy"><strong id="al1">默认自动登录</strong><small id="al2">填好后等待 3 秒，期间可取消</small></span>
+        <span class="switch"></span>
+      </button>
+      <button id="allRenew" class="row" role="switch" aria-checked="false" aria-labelledby="ar1" aria-describedby="ar2 scope" disabled>
+        <span class="dot teal"><svg><use href="#clock"/></svg></span>
+        <span class="copy"><strong id="ar1">默认会话保活</strong><small id="ar2">使用期间，确认网站的续期提示</small></span>
+        <span class="switch"></span>
+      </button>
+    </div>
+    <h3>单独设置的网站</h3>
     <p class="intro" id="total"></p>
     <div id="list" class="card"></div>
   </main>
@@ -69,12 +83,12 @@
       <h3>只确认网站提供的续期</h3>
       <p>页面在前台，且近 5 分钟内有操作时，才会确认明确的续期提示。没有提示就不操作。请遵守所在组织的会话规定。</p>
       <h3>设置保存在本机</h3>
-      <p>仅保存已启用的网站、开关和提交延迟。冷却与暂停状态留在本次浏览器会话里。扩展不发网络请求。网站仍会处理登录和续期，请只授权可信网站。</p>
+      <p>仅保存默认设置、单独设置或排除的网站、开关和延迟。暂停和冷却只在本次会话有效。轻续不发网络请求。全站授权也覆盖敏感网站，请谨慎开启。</p>
     </div>
   </main>
   <div id="error" role="alert" hidden></div>
   <footer>
     <button class="link" id="about"><svg><use href="#shield"/></svg>不读密码 · 仅存本机</button>
-    <span id="version" hidden>轻续 1.1.2</span>
+    <span id="version" hidden>轻续 1.2.0</span>
   </footer>
 </body></html>

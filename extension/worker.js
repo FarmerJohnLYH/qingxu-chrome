@@ -32,7 +32,22 @@ function storageReady() {
 }
 const protectionFailed = () => ({ok:false, reason:'storage-protection'});
 const denied = () => ({ok: false});
-const getSites = async () => (await chrome.storage.local.get('sites')).sites ?? {};
+const ALL = 'https://*/*';
+const hasAll = () => chrome.permissions.contains({origins:[ALL]});
+const enabled = policy => policy?.login === true || policy?.renew === true;
+const defaultRule = policy => enabled(policy) ? flags({...policy, delay:3}) : null;
+async function settings() {
+  const {sites = {}, overrides = {}, defaults} =
+    await chrome.storage.local.get(['sites','overrides','defaults']);
+  // A host grant by itself never turns automation on. Conversely a saved
+  // default without the wildcard grant cannot borrow a narrower permission.
+  const active = enabled(defaults) && await hasAll() ? defaultRule(defaults) : null;
+  return {sites, overrides, defaults:active, revoked:enabled(defaults) && !active};
+}
+function rule(cfg, origin) {
+  if (cfg.defaults && Object.hasOwn(cfg.overrides, origin)) return cfg.overrides[origin];
+  return cfg.sites[origin] ?? cfg.defaults;
+}
 // Accept only explicit integer seconds. Legacy sites and malformed settings
 // retain the default grace period instead of coercing null or '' to zero.
 const flags = s => ({
@@ -72,8 +87,9 @@ async function foreground(tabId, origin) {
 async function content(msg, sender) {
   const origin = site(sender.url);
   if (!origin || !(await eligible(sender, origin))) return denied();
-  const policy = (await getSites())[origin];
-  if (!policy) return denied();
+  const cfg = await settings();
+  const policy = rule(cfg, origin);
+  if (!enabled(policy)) return denied();
   if (msg.op === 'logout') {
     await pause(origin, true);
     return {ok: true};
@@ -88,10 +104,11 @@ async function content(msg, sender) {
       (k === 'login' && g[k].doc === sender.documentId))) return denied();
   // Reserve the slot before replying, even if navigation or validation later fails.
   await chrome.storage.session.set({[key(origin)]: {...g, [k]: {at: now, doc: sender.documentId}}});
-  return {ok: await permitted(origin)};
+  const inherited = cfg.defaults && !Object.hasOwn(cfg.sites, origin);
+  return {ok: await permitted(origin) && (!inherited || await hasAll())};
 }
-async function reconcile(sites) {
-  const matches = [...new Set(Object.keys(sites).map(pattern))].sort();
+async function reconcile(sites, defaults) {
+  const matches = defaults ? [ALL] : [...new Set(Object.keys(sites).map(pattern))].sort();
   const [old] = await chrome.scripting.getRegisteredContentScripts({ids: [SCRIPT]});
   if (!matches.length) {
     if (old) await chrome.scripting.unregisterContentScripts({ids: [SCRIPT]});
@@ -111,9 +128,10 @@ async function reconcile(sites) {
 // existing tabs independently. Neither injection nor a tab's response owns
 // the queue that protects writes, logout and the one-shot claim.
 function refreshTabs(origin, enabled) {
-  chrome.tabs.query({url: pattern(origin)}).then(tabs => {
+  chrome.tabs.query({url: origin ? pattern(origin) : ALL}).then(tabs => {
     for (const t of tabs) {
-      if (t.incognito || t.discarded || site(t.url) !== origin) continue;
+      const here = site(t.url);
+      if (t.incognito || t.discarded || !here || (origin && here !== origin)) continue;
       const action = enabled
         ? chrome.scripting.executeScript({target: {tabId: t.id}, files: ['content.js'],
             world: 'ISOLATED', injectImmediately: true})
@@ -125,29 +143,61 @@ function refreshTabs(origin, enabled) {
 }
 async function repair() {
   if (!await storageReady()) return;
-  const sites = await getSites();
+  const {sites,defaults,revoked} = await settings();
   for (const o of Object.keys(sites)) {
     if (site(o) !== o || !(await permitted(o))) {
       delete sites[o];
       await chrome.storage.session.remove(key(o));
     }
   }
-  await chrome.storage.local.set({sites});
-  await reconcile(sites);
+  await chrome.storage.local.set(revoked ? {sites, defaults:null} : {sites});
+  await reconcile(sites, defaults);
+}
+async function setDefaults(msg, cfg) {
+  if (typeof msg.login !== 'boolean' || typeof msg.renew !== 'boolean') return denied();
+  const defaults = defaultRule(msg);
+  if (defaults && !await hasAll()) return denied();
+  if (!defaults) {
+    // Disable inherited claims before narrowing the registered script. Never
+    // roll this back to "on" if Chrome fails to remove a permission.
+    await chrome.storage.local.set({defaults:null});
+    refreshTabs(null, false);
+    if (await hasAll()) await chrome.permissions.remove({origins:[ALL]});
+    await repair();
+    return {ok:!await hasAll()};
+  }
+  try {
+    await reconcile(cfg.sites, defaults);
+    await chrome.storage.local.set({defaults});
+  } catch (err) {
+    await reconcile(cfg.sites, cfg.defaults).catch(() => {});
+    if (!cfg.defaults) await chrome.permissions.remove({origins:[ALL]}).catch(() => {});
+    throw err;
+  }
+  refreshTabs(null, true);
+  return {ok:true};
 }
 async function control(msg) {
-  const sites = await getSites();
+  const cfg = await settings();
+  const {sites,overrides,defaults} = cfg;
+  if (msg.op === 'defaults') return setDefaults(msg,cfg);
   if (msg.op === 'list') {
-    const origins = Object.keys(sites).filter(o => site(o) === o);
-    const guards = await chrome.storage.session.get(origins.map(key));
+    // Only explicit choices appear in the list. Visiting a new host does not
+    // write a site record. Query pause state just for visible rows and this tab.
+    const explicit = defaults ? {...sites,...overrides} : sites;
+    const origins = Object.keys(explicit).filter(o => site(o) === o);
+    const current = site(msg.origin);
+    const keys = origins.map(key);
+    if (current && !origins.includes(current)) keys.push(key(current));
+    const guards = await chrome.storage.session.get(keys);
     const rows = origins.map(origin => ({
-      origin, ...flags(sites[origin]), paused: !!guards[key(origin)]?.paused
+      origin, ...flags(explicit[origin]), paused: !!guards[key(origin)]?.paused
     }));
-    return {ok: true, rows};
+    return {ok:true, rows, defaults, paused:!!(current && guards[key(current)]?.paused)};
   }
   const o = msg.origin;
   if (!o || site(o) !== o) return denied();
-  if (msg.op === 'resume' && sites[o]) {
+  if (msg.op === 'resume' && enabled(rule(cfg,o))) {
     if (!(await permitted(o))) return denied();
     await pause(o, false);
     refreshTabs(o, true);
@@ -155,17 +205,36 @@ async function control(msg) {
   }
   if (!['set','remove'].includes(msg.op)) return denied();
   const p = flags(msg);
-  const enable = msg.op === 'set' && (p.login || p.renew);
-  if (enable) {
+  const enable = msg.op === 'set' && enabled(p);
+  if (enable || (defaults && msg.op === 'set')) {
     const t = await chrome.tabs.get(msg.tabId);
     if (!t.active || t.incognito || t.pendingUrl || site(t.url) !== o || !(await permitted(o))) return denied();
   }
   const next = {...sites};
+  if (defaults) {
+    // Never promote a new global-mode exception into a standalone grant.
+    // A negative override survives turning global mode off and back on.
+    if (msg.op === 'remove') {
+      delete overrides[o];
+      delete next[o];
+    } else if (enable && Object.hasOwn(sites,o)) {
+      next[o] = p;
+      delete overrides[o];
+    } else {
+      delete next[o];
+      overrides[o] = p;
+    }
+    await chrome.storage.local.set({sites:next, overrides});
+    refreshTabs(o, enable || msg.op === 'remove');
+    return {ok:true};
+  }
   if (enable) next[o] = p;
   else delete next[o];
+  const clearOverride = Object.hasOwn(overrides,o);
+  delete overrides[o];
   try {
     await reconcile(next);
-    await chrome.storage.local.set({sites: next});
+    await chrome.storage.local.set(clearOverride ? {sites:next, overrides} : {sites:next});
   } catch (err) {
     await reconcile(sites).catch(() => {});
     if (!Object.keys(sites).some(x => pattern(x) === pattern(o)))

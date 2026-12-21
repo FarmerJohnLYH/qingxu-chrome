@@ -2,7 +2,7 @@ name: Desktop package checks
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, trial/all-sites]
     paths: ['dist/*.zip', '.github/workflows/desktop.yml', '.github/scripts/desktop.py']
 permissions:
   contents: read

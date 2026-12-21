@@ -17,8 +17,11 @@ function page(id) {
   if (id === 'manage') drawList();
   window.scrollTo(0,0);
 }
-const matching = () => rows.find(site => site.origin === origin);
+let defaults = null, paused = false;
+const custom = () => rows.find(site => site.origin === origin);
+const matching = () => custom() ?? (origin && defaults ? {...defaults, paused} : null);
 const controls = ['login','renew'];
+const globalControls = {allLogin:'login',allRenew:'renew'};
 const delayInput = $('delay');
 let pendingDelay;
 function siteDelay(site) {
@@ -31,15 +34,19 @@ function showDelay(seconds) {
 }
 function draw() {
   const cfg = matching();
+  const enabled = cfg?.login || cfg?.renew;
+  const suspended = enabled && cfg?.paused;
   const host = origin ? new URL(origin).host : '当前页面不可用';
   $('host').textContent = host;
   $('host').classList.toggle('long',host.length > 24);
-  $('state').textContent = !origin ? '未授权' : cfg?.paused ? '自动操作已暂停' : cfg ? '本站已启用' : '本站未启用';
-  $('state').dataset.mode = cfg?.paused ? 'paused' : cfg ? 'on' : 'off';
+  $('state').textContent = !origin ? '未授权' : suspended ? '自动操作已暂停' :
+    enabled ? '本站已启用' : defaults && cfg ? '本站已排除' : '本站未启用';
+  $('state').dataset.mode = suspended ? 'paused' : enabled ? 'on' : 'off';
   $('hint').textContent = !origin ? '请在可信的 HTTPS 网站上打开轻续' :
-    cfg?.paused ? '检测到退出登录，本次浏览器会话内暂停' :
-    cfg ? '仅限此网站及当前端口' : '打开下方开关，单独授权此网站';
-  $('resume').hidden = !cfg?.paused;
+    suspended ? '检测到退出登录，本次浏览器会话内暂停' :
+    defaults ? (custom() ? '本站使用单独设置，优先于全站默认' : '本站跟随所有 HTTPS 网站的默认设置') :
+    enabled ? '仅限此网站及当前端口' : '打开下方开关，单独授权此网站';
+  $('resume').hidden = !suspended;
   for (const name of controls) {
     $(name).setAttribute('aria-checked',String(!!cfg?.[name]));
     $(name).disabled = !origin || busy;
@@ -49,8 +56,11 @@ function draw() {
     delayInput.valueAsNumber = pendingDelay ?? siteDelay(cfg);
     showDelay(delayInput.valueAsNumber);
   }
-  $('note').textContent = cfg ? '只在前台运行。关闭两个开关即可移除本站。' :
-    '网站会照常处理登录和续期。请只授权可信网站。';
+  $('note').textContent = defaults && origin ? (enabled ?
+    '关闭两个开关可排除本站。其他网站不受影响。' :
+    '点击「管理网站」里的「跟随默认」可恢复本站。') :
+    enabled ? '只在前台运行。关闭两个开关即可移除本站。' :
+    '可在「管理网站」设置所有 HTTPS 网站的默认行为。';
   if (current === 'manage') drawList();
 }
 function el(tag, cls, label) {
@@ -60,12 +70,21 @@ function el(tag, cls, label) {
   return x;
 }
 function drawList() {
+  for (const [id, name] of Object.entries(globalControls)) {
+    $(id).setAttribute('aria-checked',String(!!defaults?.[name]));
+    $(id).disabled = !ready || busy;
+  }
+  $('scope').textContent = defaults ?
+    '无需逐站确认。关闭两项可撤销全站授权，单站例外在下次开启时继续生效。' :
+    '首次开启需允许轻续读取和更改所有 HTTPS 网站的数据。此后无需逐站确认，请留意敏感网站。';
+  $('list').classList.toggle('inherit', !!defaults);
   if (!ready) {
     $('total').textContent = '暂时无法读取网站设置。';
     $('list').replaceChildren();
     return;
   }
-  $('total').textContent = rows.length ? '已启用 ' + rows.length + ' 个网站。移除后，本站设置会一并删除。'
+  $('total').textContent = defaults ? (rows.length ? '单独设置优先，跟随默认会清除本站设置。' : '暂无例外。可在首页单独关闭某个网站。') :
+    rows.length ? '已启用 ' + rows.length + ' 个网站。移除后，本站设置会一并删除。'
     : '还没有启用的网站。回到网页，打开需要的开关即可。';
   $('list').replaceChildren();
   for (const record of rows) {
@@ -76,9 +95,11 @@ function drawList() {
     const names = el('span','copy');
     const details = [record.login && '自动登录',record.login && '延迟 ' + siteDelay(record) + ' 秒',
       record.renew && '会话保活'].filter(Boolean).join(' · ');
-    names.append(el('strong','',host),el('small','',record.paused ? '本次会话已暂停' : details));
-    const remove = el('button','link','移除');
-    remove.setAttribute('aria-label','移除 ' + host);
+    names.append(el('strong','',host),el('small','',!details ? '已排除' : record.paused ? '本次会话已暂停' : details));
+    const label = defaults ? '跟随默认' : '移除';
+    const remove = el('button','link',label);
+    remove.setAttribute('aria-label',label + ' ' + host);
+    remove.disabled = busy;
     remove.onclick = () => apply({op:'remove',origin:record.origin});
     item.append(icon,names,remove);
     $('list').append(item);
@@ -102,9 +123,9 @@ async function request(msg) {
   return reply;
 }
 async function loadSites() {
-  const reply = await request({op:'list'});
+  const reply = await request({op:'list',origin});
   if (!reply?.ok || !Array.isArray(reply.rows)) throw Error();
-  return reply.rows;
+  return reply;
 }
 function unavailable(reason) {
   ready = false;
@@ -120,7 +141,9 @@ function unavailable(reason) {
 }
 async function reload() {
   const reply = await read(loadSites);
-  rows = reply;
+  rows = reply.rows;
+  defaults = reply.defaults ?? null;
+  paused = !!reply.paused;
   ready = true;
   draw();
 }
@@ -130,7 +153,8 @@ async function apply(msg, permission) {
   draw();
   try {
     if (permission && !await chrome.permissions.request({origins:[permission]})) {
-      error('未获得本站权限，设置没有改变。'); return;
+      error(msg.op === 'defaults' ? '未获得全站权限，设置没有改变。' :
+        '未获得本站权限，设置没有改变。'); return;
     }
     if (!(await bounded(request(msg), 4000))?.ok) throw Error();
     await reload();
@@ -151,12 +175,19 @@ async function apply(msg, permission) {
 function updateSettings(changes) {
   if (!origin) return;
   const cfg = matching();
-  const grant = !cfg ? 'https://' + new URL(origin).hostname + '/*' : null;
+  const grant = !defaults && !cfg ? 'https://' + new URL(origin).hostname + '/*' : null;
   void apply({op:'set', origin, tabId, login:!!cfg?.login, renew:!!cfg?.renew,
     delay:siteDelay(cfg), ...changes}, grant);
 }
 for (const name of controls) {
   $(name).onclick = () => updateSettings({[name]: !matching()?.[name]});
+}
+for (const [id,name] of Object.entries(globalControls)) {
+  $(id).onclick = () => {
+    const msg = {op:'defaults', login:!!defaults?.login, renew:!!defaults?.renew};
+    msg[name] = !msg[name];
+    void apply(msg, defaults ? null : 'https://*/*');
+  };
 }
 delayInput.oninput = () => showDelay(delayInput.valueAsNumber);
 delayInput.onchange = () => {

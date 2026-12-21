@@ -34,6 +34,15 @@ def grant(popup, origin):
       chrome.permissions.request({origins:[o+'/*']}).then(x=>window.grant=x,()=>window.grant=false)}""",origin)
     popup.wait_for_timeout(750)
     if popup.evaluate("window.grant") is None:
+        answer_permission(popup)
+    return popup.evaluate("window.grant===true")
+
+
+def answer_permission(popup, *, deny=False):
+    """Answer the pending Chrome host consent sheet in the disposable profile."""
+    if deny:
+        subprocess.run(['xdotool','key','Escape'],check=True)
+    else:
         # Only the extension page and its native consent sheet are foreground here.
         im = ImageGrab.grab()
         buf = io.BytesIO()
@@ -48,8 +57,7 @@ def grant(popup, origin):
             subprocess.run(['xdotool','mousemove',*pos,'click','1'],check=True)
         else:
             subprocess.run(['xdotool','key','Escape'],check=True)
-        popup.wait_for_timeout(450)
-    return popup.evaluate("window.grant===true")
+    popup.wait_for_timeout(450)
 
 def activate_from_action(page, popup, origin, both=False):
     """Enable login from the installed toolbar popup on the prefilled tab."""
@@ -138,6 +146,13 @@ def main(ctx):
     if not public:
         import popup_e2e
         record('popup',popup_e2e.run(ctx,root/'out/preview'))
+        # Only render synthetic preview data, before adding any test logins.
+        if os.environ.get("SUITE") == "offline":
+            preview = ctx.new_page()
+            preview.goto((root/'out/preview/allsites.html').as_uri())
+            preview.locator('#allLogin[aria-checked="true"]').wait_for()
+            preview.locator('body').screenshot(path=str(root/'out/allsites.png'))
+            preview.close()
     # Keep one tab open.
     popup = ctx.new_page()
     popup.goto(popup_url)
@@ -155,7 +170,7 @@ def main(ctx):
     record('no-grants',popup.evaluate("async()=>!(await chrome.permissions.getAll()).origins.length"))
     from sites import test_site, SITES
     from session_e2e import run
-    import danger_e2e, gerrit_e2e
+    import danger_e2e, gerrit_e2e, defaults_e2e
     trials = SITES[2:] if public else SITES[:2]
     def enable(page, origin, login=True, renew=True, delay=3):
         if not popup.evaluate("o=>chrome.permissions.contains({origins:[o+'/*']})",origin):
@@ -170,6 +185,8 @@ def main(ctx):
     manager = ctx.new_page()
     ready=[]
     if not public:
+        for site in defaults_e2e.ORIGINS:
+            add_demo(manager, site, 'qa-sample', 'OnlyForFixtures#79')
         add_demo(manager, danger_e2e.ORIGIN, 'test_user', 'Synthetic-Example-3!')
         add_demo(manager, gerrit_e2e.ORIGIN, 'test_user', 'Synthetic-Example-3!')
     for demo in trials:
@@ -212,6 +229,9 @@ def main(ctx):
                 assert trial['success']
     else:
         assert all(results[d[0]]['success'] for d in ready)
+        # Last in the isolated suite. Do not grant wildcard access for public sites.
+        record('defaults',defaults_e2e.run(ctx,popup,answer_permission))
+        assert all(results['defaults'].values())
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:

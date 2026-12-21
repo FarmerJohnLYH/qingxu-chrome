@@ -39,7 +39,7 @@ p,small,footer{color:var(--secondary);font-size:12px;line-height:1.6}
 .row,.item{gap:12px;width:100%;padding:16px 15px;text-align:left;position:relative}
 .row:hover:enabled{background:var(--press)}
 .row:disabled{opacity:.6}
-#renew:before,.item+.item:before{position:absolute;height:1px;content:"";top:0;left:59px;right:0;background:var(--line)}
+#renew:before,#allRenew:before,.item+.item:before{position:absolute;height:1px;content:"";top:0;left:59px;right:0;background:var(--line)}
 #delayRow{padding:0 15px 13px 60px;font-variant-numeric:tabular-nums}
 .delay-title,.delay-track{display:flex;align-items:center;justify-content:space-between;gap:9px}
 .delay-title{font-size:13px;font-weight:600}
@@ -63,11 +63,16 @@ footer{padding-top:13px;justify-content:center;min-height:40px}
 #about svg{color:var(--teal)}
 h2{font-size:21px;margin:22px 4px 7px}
 .intro{margin:0 4px 15px}
-#list{max-height:343px;overflow:auto}
+#manage h2{margin:14px 4px 6px}
+#manage h3{margin:14px 4px 3px}
+#manage .intro{margin-bottom:9px}
+#defaults .row{padding-block:10px}
+#list{max-height:181px;overflow:auto}
 #list:empty{display:none}
 .item strong{font-size:13px}
 .item .link{color:var(--danger)}
-.item{padding:13px 14px;gap:10px}
+#list.inherit .link{color:var(--tint)}
+.item{padding:10px 14px;gap:10px}
 .detail{margin-top:15px;padding:18px 19px}
 h3{font-size:14px;font-weight:600;margin-bottom:4px}
 .detail p+h3{margin-top:16px}
